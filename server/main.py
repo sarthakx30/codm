@@ -6,8 +6,8 @@ import uvicorn
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from database.connection import db
 from server.app.config import APP_VERSION, CORS_ORIGINS, PORT
+from database.connection import db
 from server.app.routers import aliases, health, matches, parse
 
 # Configure logging

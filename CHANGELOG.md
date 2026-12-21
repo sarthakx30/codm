@@ -4,6 +4,36 @@ All notable changes to the CODM Match Analytics Platform are documented in this 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.5.0] - 2026-12-22
+
+### Analytics, Roles & Map Draft Engine
+- Unified map veto and map pool analytics in `evaluateMapPool()` with recency weighting (45-day half-life), Bayesian shrinkage, tier proof gates, newest-5 match ordering, and 5-tier draft statuses (`AUTO-PICK`, `LEAN PICK`, `CONTESTED`, `AUTO-BAN`, `NEEDS REPS`).
+- Simplified player roles to 4 core roles (`OBJ`, `Slayer`, `Support`, `Flex`, or `Unproven` when `<3` maps) plus a separate **Mode Specialist** tag (`HP Specialist`, `S&D Specialist`, `Control Specialist`) in `roleEngine.js`.
+- Added mode-split player stats (`HP`, `S&D`, `Control`), consistency score, last-5 form delta, with/without win rate, and `N/A` handling for missing Big Game samples.
+- Added auto-grouped scrim series and team grouping (`seriesGrouping.js`) with opener/closer/bounce-back metrics and copyable Discord recaps.
+- Added lineup synergy (`synergyAnalytics.js`) with proven trio records on map cards.
+- Fixed `TierPerformance` to use mode-neutral Weighted Win % and Weighted Margin % for both tiers and subtiers.
+- Upgraded `TacticalIntel` to **Performance vs Result**, displaying all four win and loss outcomes with conversion/throw/steal/loss ratios, combined stacked bar, Hardpoint hill tug-of-war bar, Clutch gauge, and Scrim vs Tournament comparison.
+- Updated `honors.js` to label its window accurately (`Latest 14d of play` vs `Past 14 days`), use share-based top slayer/OBJ picks, and require minimum matches.
+
+### UI/UX Overhaul & Visual Polish
+- Added zero-dependency interactive SVG chart library (`Charts.jsx`): `RadialGauge`, `TrendAreaChart`, `DivergingBarChart`, 5-axis `RadarChart`, and `TugOfWarBar`.
+- Simplified default views with smooth CSS accordion disclosure (`More Stats` on HQ, `More` on Roster cards, collapsible `Filters` on Match History) and clear section dividers.
+- Refined obsidian, champagne gold, emerald, and coral palette with toned-down `Teko`/`Rajdhani` typography weights and crisp tabular numerals.
+- Restored the `HORIZON TATTA` header with `CALL OF DUTY: MOBILE`, version badge, and `Tactical Analysis & Team Tracking Application` subtitle.
+- Added **Draft Sheet** board view and Discord veto copy button to `MapsTab`; removed redundant overview bar chart from `MapsTab`.
+- Updated `MatchList` to toggle between **`Recent`** (flat newest-first) and **`By Team`** (grouped by opponent with W/L pips, `RECAP`, and `CARD`), plus search, filters, Team vs Enemy tug-of-war bars, and 5-second Undo toast delete.
+- Added compact Roster toolbar (`Find`, mode pills, sort dropdown + direction toggle, table toggle, **`Compare`** dual-Radar modal, and **`Aliases`**).
+- Upgraded `BatchUploadModal` with drag-and-drop, object URL cleanup, in-batch duplicate detection, OCR retry, split-screen screenshot preview reusing `MatchEditor`, **Streamer Mode ID detection & linking** (`StreamerLinkBanner` + `streamerMode.js`), and post-scrim recap.
+- Upgraded `ScrimCardModal` with real match date, actual MVP flags, avg-impact Series MVP override, saved team name, text truncation, emerald win accents, and Discord text copy.
+
+### Bug Fixes & Backend
+- Fixed `server/main.py` import order so `load_dotenv()` runs before `db` initializes.
+- Fixed Pydantic v2 bare-tier normalization (`mode="before"`) in `server/app/schemas.py`.
+- Added `POST /api/aliases/apply` to save aliases and retroactively rename matching historical `match_players` rows atomically.
+- Fixed `AliasManagerModal` unmapped/merge players tab, modal-internal scrolling, and inline delete without `window.confirm()`.
+- Fixed `DivergenceBar` `DRAG` arrow (`▼`), `Sidebar` live offline status, stale `NEW` badge, `index.html` favicon path, `MatchEditor` stable player keys, and removed unused template assets.
+
 ## [1.4.2] - 2026-10-26
 
 ### Unified Match Selectors

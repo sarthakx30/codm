@@ -43,7 +43,7 @@ def create_match(client, payload: Optional[Dict[str, Any]] = None) -> Dict[str, 
 def test_root_reports_version(client):
     response = client.get("/")
     assert response.status_code == 200
-    assert response.json()["version"] == "1.4.2"
+    assert response.json()["version"] == "1.5.0"
 
 
 def test_health_returns_ok(client):
@@ -167,6 +167,33 @@ def test_alias_create_and_delete(client):
 
     assert client.delete("/api/aliases/RawName").status_code == 200
     assert client.delete("/api/aliases/RawName").status_code == 404
+
+
+def test_alias_apply_renames_history(client):
+    payload = make_match()
+    payload["us"][0]["name"] = "AlphaAlt"
+    created = create_match(client, payload)
+
+    res = client.post(
+        "/api/aliases/apply",
+        json={"raw_name": "alphaalt", "canonical_name": "Alpha", "update_history": True}
+    )
+    assert res.status_code == 200
+    body = res.json()
+    assert body["saved"] is True
+    assert body["rows_updated"] == 1
+
+    fetched = client.get(f"/api/matches/{created['id']}").json()
+    names = [p["name"] for p in fetched["us"]]
+    assert "Alpha" in names
+    assert "AlphaAlt" not in names
+    assert client.get("/api/aliases").json()["alphaalt"] == "Alpha"
+
+    bad = client.post(
+        "/api/aliases/apply",
+        json={"raw_name": "Same", "canonical_name": "same"}
+    )
+    assert bad.status_code == 400
 
 
 def test_parse_rejects_empty_body(client):

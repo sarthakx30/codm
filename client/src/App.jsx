@@ -3,21 +3,22 @@ import Header from './components/common/Header';
 import Sidebar from './components/common/Sidebar';
 import MobileNav from './components/common/MobileNav';
 import Toast from './components/common/Toast';
+import FilterPills from './components/common/FilterPills';
 import HonorsBanner from './components/overview/HonorsBanner';
 import RecordBox from './components/overview/RecordBox';
 import TacticalIntel from './components/overview/TacticalIntel';
 import MapVetoTable from './components/overview/MapVetoTable';
 import TierPerformance from './components/overview/TierPerformance';
 import OpponentList from './components/overview/OpponentList';
-import SortBar from './components/players/SortBar';
 import PlayerCardsGrid from './components/players/PlayerCardsGrid';
 import PlayerTableView from './components/players/PlayerTableView';
+import PlayerCompareModal from './components/players/PlayerCompareModal';
 import MatchList from './components/matches/MatchList';
 import MapsTab from './components/maps/MapsTab';
 import BatchUploadModal from './components/upload/BatchUploadModal';
 import AliasManagerModal from './components/aliases/AliasManagerModal';
 import ScrimCardModal from './components/scrim/ScrimCardModal';
-import { Users } from 'lucide-react';
+import { Users, GitCompareArrows, Search, X, ChevronDown, ArrowUpDown, LayoutGrid, Table } from 'lucide-react';
 
 import { api, onServerWakingChange } from './api/client';
 import { calculateHonors } from './engine/honors';
@@ -26,59 +27,90 @@ import { calculateMapVeto } from './engine/mapVeto';
 import { calculatePlayerStats } from './engine/playerAnalytics';
 import { calculateTierPerformance, calculateOpponents } from './engine/tierAnalytics';
 
+const PLAYER_MODE_OPTIONS = [
+  { value: 'all', label: 'All' },
+  { value: 'hardpoint', label: 'HP' },
+  { value: 'snd', label: 'S&D' },
+  { value: 'control', label: 'CTL' }
+];
+
+function parseHashState() {
+  const raw = window.location.hash.replace('#', '');
+  const [tabPart, queryPart] = raw.split('?');
+  const params = new URLSearchParams(queryPart || '');
+  return {
+    tab: tabPart || 'overview',
+    scope: params.get('scope') || ''
+  };
+}
+
+function writeHashState(tab, scope) {
+  const suffix = scope ? `?scope=${encodeURIComponent(scope)}` : '';
+  const target = `#${tab}${suffix}`;
+  if (window.location.hash !== target) {
+    window.location.hash = target;
+  }
+}
+
 export default function App() {
+  const initialHash = parseHashState();
   const [matches, setMatches] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [activeTab, setActiveTab] = useState(() => window.location.hash.replace('#', '') || 'overview');
-  const [filter, setFilter] = useState('');
+  const [activeTab, setActiveTab] = useState(initialHash.tab);
+  const [filter, setFilter] = useState(initialHash.scope);
   const [sortKey, setSortKey] = useState('impact');
+  const [sortAsc, setSortAsc] = useState(false);
   const [viewMode, setViewMode] = useState('cards');
-  const [toastMessage, setToastMessage] = useState('');
+  const [playerModeFilter, setPlayerModeFilter] = useState('all');
+  const [playerSearch, setPlayerSearch] = useState('');
+  const [highlightedPlayer, setHighlightedPlayer] = useState('');
+  const [matchSearchJump, setMatchSearchJump] = useState('');
+  const [matchExpandJump, setMatchExpandJump] = useState(null);
+  const [mapsModeJump, setMapsModeJump] = useState('ALL');
+  const [toast, setToast] = useState({ message: '', actionLabel: '', onAction: null });
   const [isWaking, setIsWaking] = useState(false);
   const [wakingMsg, setWakingMsg] = useState('');
   const [serverError, setServerError] = useState(false);
 
-  // Modals for Scrim Graphic & Alias Manager
   const [isAliasModalOpen, setIsAliasModalOpen] = useState(false);
+  const [isCompareModalOpen, setIsCompareModalOpen] = useState(false);
   const [isScrimModalOpen, setIsScrimModalOpen] = useState(false);
   const [scrimMatches, setScrimMatches] = useState([]);
+  const [showDeepHq, setShowDeepHq] = useState(false);
 
-  // Show tactical toast
   const toastTimer = useRef(null);
-  const showToast = useCallback((msg) => {
+  const pendingDeleteRef = useRef(null);
+
+  const showToast = useCallback((message, options = {}) => {
     if (toastTimer.current) clearTimeout(toastTimer.current);
-    setToastMessage(msg);
-    toastTimer.current = setTimeout(() => setToastMessage(''), 2200);
+    setToast({
+      message,
+      actionLabel: options.actionLabel || '',
+      onAction: options.onAction || null
+    });
+    toastTimer.current = setTimeout(
+      () => setToast({ message: '', actionLabel: '', onAction: null }),
+      options.duration || 2600
+    );
   }, []);
 
   useEffect(() => () => {
     if (toastTimer.current) clearTimeout(toastTimer.current);
+    if (pendingDeleteRef.current?.timer) clearTimeout(pendingDeleteRef.current.timer);
   }, []);
 
-  const handleOpenScrimModal = (matchesList) => {
-    if (!matchesList || matchesList.length === 0) return;
-    const limited = matchesList.length > 5 ? matchesList.slice(0, 5) : matchesList;
-    if (matchesList.length > 5) {
-      showToast('Select up to 5 maps for a scrim card.');
-    }
-    setScrimMatches(limited);
-    setIsScrimModalOpen(true);
-  };
-
-  // Listen for server cold-start waking events
   useEffect(() => {
-    const unsub = onServerWakingChange((waking, msg) => {
+    return onServerWakingChange((waking, msg) => {
       setIsWaking(waking);
       setWakingMsg(msg);
     });
-    return unsub;
   }, []);
 
-  // Sync hash routing with window location
   useEffect(() => {
     const handleHash = () => {
-      const h = window.location.hash.replace('#', '') || 'overview';
-      setActiveTab(h);
+      const next = parseHashState();
+      setActiveTab(next.tab);
+      setFilter(next.scope);
       window.scrollTo(0, 0);
     };
     window.addEventListener('hashchange', handleHash);
@@ -86,12 +118,16 @@ export default function App() {
   }, []);
 
   const changeTab = (tabId) => {
-    window.location.hash = tabId;
+    writeHashState(tabId, filter);
     setActiveTab(tabId);
     window.scrollTo(0, 0);
   };
 
-  // Fetch matches from API
+  const changeFilter = (nextScope) => {
+    setFilter(nextScope);
+    writeHashState(activeTab, nextScope);
+  };
+
   const loadMatches = useCallback(async () => {
     setLoading(true);
     try {
@@ -110,15 +146,34 @@ export default function App() {
     loadMatches();
   }, [loadMatches]);
 
-  // Handle full match saves and deletions
-  const handleSaveFullMatch = async (matchData) => {
+  const handleOpenScrimModal = (matchesList) => {
+    if (!matchesList || matchesList.length === 0) return;
+    const limited = matchesList.length > 5 ? matchesList.slice(0, 5) : matchesList;
+    if (matchesList.length > 5) showToast('Select up to 5 maps for a scrim card.');
+    setScrimMatches(limited);
+    setIsScrimModalOpen(true);
+  };
+
+  const handleMatchSavedFromUpload = (savedMatch) => {
+    if (!savedMatch?.id) {
+      loadMatches();
+      return;
+    }
+    setMatches(prev =>
+      prev.some(m => m.id === savedMatch.id)
+        ? prev.map(m => (m.id === savedMatch.id ? savedMatch : m))
+        : [...prev, savedMatch]
+    );
+  };
+
+  const handleSaveFullMatch = async (matchData, renames = {}) => {
     try {
-      const saved = await api.saveMatch(matchData);
-      setMatches(prev => (
+      const saved = await api.saveMatch(matchData, renames);
+      setMatches(prev =>
         prev.some(m => m.id === saved.id)
           ? prev.map(m => (m.id === saved.id ? saved : m))
           : [saved, ...prev]
-      ));
+      );
       showToast('Match updated.');
       return saved;
     } catch (err) {
@@ -127,58 +182,147 @@ export default function App() {
     }
   };
 
-  const handleDeleteMatch = async (id) => {
+  const handleApplyAlias = async (rawName, canonicalName) => {
     try {
-      await api.deleteMatch(id);
-      setMatches(prev => prev.filter(m => m.id !== id));
-      showToast('Match deleted.');
+      await api.applyAlias(rawName, canonicalName, true);
+      await loadMatches();
     } catch (err) {
-      showToast(`Delete failed: ${err.message}`);
+      showToast(`Alias update failed: ${err.message}`);
     }
   };
 
-  // Filtered dataset
+  // Undo-backed delete (zero blocking window.confirm)
+  const handleDeleteMatch = (id) => {
+    const target = matches.find(m => m.id === id);
+    if (!target) return;
+
+    // Commit any previous pending delete immediately
+    if (pendingDeleteRef.current) {
+      clearTimeout(pendingDeleteRef.current.timer);
+      api.deleteMatch(pendingDeleteRef.current.id).catch(() => {});
+      pendingDeleteRef.current = null;
+    }
+
+    setMatches(prev => prev.filter(m => m.id !== id));
+
+    const timer = setTimeout(async () => {
+      try {
+        await api.deleteMatch(id);
+      } catch (err) {
+        setMatches(prev => [...prev, target]);
+        showToast(`Delete failed: ${err.message}`);
+      } finally {
+        pendingDeleteRef.current = null;
+      }
+    }, 5000);
+
+    pendingDeleteRef.current = { id, timer };
+
+    showToast(`Deleted ${(target.map || 'match').toUpperCase()}.`, {
+      duration: 5000,
+      actionLabel: 'UNDO',
+      onAction: () => {
+        clearTimeout(timer);
+        pendingDeleteRef.current = null;
+        setMatches(prev => [...prev, target]);
+        showToast('Match restored.');
+      }
+    });
+  };
+
+  // Cross-tab drill-down handlers
+  const jumpToMatch = (matchId) => {
+    setMatchSearchJump('');
+    setMatchExpandJump(matchId);
+    changeTab('matches');
+  };
+
+  const jumpToOpponent = (oppName) => {
+    setMatchExpandJump(null);
+    setMatchSearchJump(oppName);
+    changeTab('matches');
+  };
+
+  const jumpToPlayer = (playerName) => {
+    setHighlightedPlayer(playerName);
+    changeTab('players');
+  };
+
+  const jumpToMaps = (modeId = 'ALL') => {
+    setMapsModeJump(modeId);
+    changeTab('maps');
+  };
+
   const filteredMatches = useMemo(() => {
     if (!filter) return matches;
     return matches.filter(m => m.game_type === filter);
   }, [matches, filter]);
 
-  // Analytics Computations
-  const honors = useMemo(() => calculateHonors(filteredMatches), [filteredMatches]);
-  const tacticalIntel = useMemo(() => calculateTacticalIntel(filteredMatches), [filteredMatches]);
-  const mapVetoList = useMemo(() => calculateMapVeto(filteredMatches), [filteredMatches]);
-  const tierList = useMemo(() => calculateTierPerformance(filteredMatches), [filteredMatches]);
-  const opponentList = useMemo(() => calculateOpponents(filteredMatches), [filteredMatches]);
+  // Lazy per-tab analytics
+  const honors = useMemo(
+    () => (activeTab === 'overview' ? calculateHonors(filteredMatches) : null),
+    [activeTab, filteredMatches]
+  );
+  const tacticalIntel = useMemo(
+    () => (activeTab === 'overview' ? calculateTacticalIntel(filteredMatches) : null),
+    [activeTab, filteredMatches]
+  );
+  const mapVetoList = useMemo(
+    () => (activeTab === 'overview' ? calculateMapVeto(filteredMatches) : []),
+    [activeTab, filteredMatches]
+  );
+  const tierList = useMemo(
+    () => (activeTab === 'overview' ? calculateTierPerformance(filteredMatches) : []),
+    [activeTab, filteredMatches]
+  );
+  const opponentList = useMemo(
+    () => (activeTab === 'overview' ? calculateOpponents(filteredMatches) : []),
+    [activeTab, filteredMatches]
+  );
 
-  // Sorted Player Stats
   const playerStats = useMemo(() => {
-    const raw = calculatePlayerStats(filteredMatches);
-    return raw.sort((a, b) => {
-      if (sortKey === 'name') return a.name.localeCompare(b.name);
-      return (b[sortKey] ?? 0) - (a[sortKey] ?? 0);
+    if (activeTab !== 'players' && !isCompareModalOpen) return [];
+    const raw = calculatePlayerStats(filteredMatches, playerModeFilter);
+    const q = playerSearch.trim().toLowerCase();
+    const visible = q ? raw.filter(p => p.name.toLowerCase().includes(q)) : raw;
+
+    return visible.sort((a, b) => {
+      const av = a[sortKey];
+      const bv = b[sortKey];
+      const aNum = av === null || av === undefined ? -Infinity : Number(av);
+      const bNum = bv === null || bv === undefined ? -Infinity : Number(bv);
+      return sortAsc ? aNum - bNum : bNum - aNum;
     });
-  }, [filteredMatches, sortKey]);
+  }, [activeTab, isCompareModalOpen, filteredMatches, playerModeFilter, playerSearch, sortKey, sortAsc]);
+
+  const handleSortChange = (nextKey) => {
+    if (sortKey === nextKey) {
+      setSortAsc(prev => !prev);
+    } else {
+      setSortKey(nextKey);
+      setSortAsc(false);
+    }
+  };
 
   return (
     <div className="min-h-screen bg-[#080c14] text-[#f0f4f8] flex flex-col antialiased selection:bg-[#f5b700]/30 selection:text-[#ffd700]">
-      
-      {/* Desktop Persistent Sidebar */}
       <Sidebar
         activeTab={activeTab}
         onTabChange={changeTab}
         isWaking={isWaking}
         wakingMsg={wakingMsg}
+        serverError={serverError}
+        loading={loading}
         matchCount={matches.length}
         onOpenAliasModal={() => setIsAliasModalOpen(true)}
       />
 
-      {/* Main Content Area: Expanded for Desktop (lg:pl-64 xl:pl-72) */}
       <div className="flex-1 flex flex-col lg:pl-64 xl:pl-72 transition-all">
-        <main className="flex-1 w-full max-w-7xl mx-auto px-3.5 sm:px-6 lg:px-8 pt-5 pb-[calc(6rem+env(safe-area-inset-bottom))] lg:pb-12">
-          
+        <main className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-7 lg:px-10 pt-6 pb-[calc(6.5rem+env(safe-area-inset-bottom))] lg:pb-16">
           <Header
+            activeTab={activeTab}
             filter={filter}
-            onFilterChange={setFilter}
+            onFilterChange={changeFilter}
             isWaking={isWaking}
             wakingMsg={wakingMsg}
             onRefresh={loadMatches}
@@ -188,92 +332,227 @@ export default function App() {
             showScope={activeTab !== 'add'}
           />
 
-          {/* OVERVIEW TAB */}
-          {activeTab === 'overview' && (
+          {activeTab === 'overview' && tacticalIntel && (
             <section className="animate-fadeIn">
-              <HonorsBanner honors={honors} />
-              <RecordBox record={tacticalIntel.record} />
-              <TacticalIntel slayMatrix={tacticalIntel.slayMatrix} clutch={tacticalIntel.clutch} />
-              <MapVetoTable vetoList={mapVetoList} />
-              <TierPerformance tierList={tierList} />
-              <OpponentList opponentList={opponentList} />
+              <RecordBox
+                record={tacticalIntel.record}
+                seriesRecord={tacticalIntel.seriesIntel?.seriesRecord}
+                trendSeries={tacticalIntel.trendSeries}
+                onOpenMatch={jumpToMatch}
+              />
+              <HonorsBanner honors={honors} onOpenPlayer={jumpToPlayer} />
+              <MapVetoTable
+                vetoList={mapVetoList}
+                modeSummary={tacticalIntel.modeSummary}
+                onOpenMaps={jumpToMaps}
+                showToast={showToast}
+              />
+
+              {/* Collapsible More Stats Section */}
+              <div className="pt-2 border-t border-white/[0.06]">
+                <button
+                  type="button"
+                  aria-expanded={showDeepHq}
+                  onClick={() => setShowDeepHq(prev => !prev)}
+                  className="w-full glass-card-subtle hover:bg-white/[0.045] hover:border-white/[0.1] px-5 py-3.5 flex items-center justify-between text-sm cursor-pointer transition-all duration-200 active:scale-[0.995]"
+                >
+                  <span className="flex items-baseline gap-2.5 flex-wrap">
+                    <span className="font-display font-medium text-lg tracking-wide text-white">
+                      {showDeepHq ? 'HIDE MORE STATS' : 'MORE STATS'}
+                    </span>
+                    <span className="text-xs text-[#8b95a5]">
+                      Performance vs Result · Clutch · Tiers · Opponents
+                    </span>
+                  </span>
+                  <ChevronDown
+                    size={16}
+                    className={`text-[#e8b225] transition-transform duration-300 ${showDeepHq ? 'rotate-180' : ''}`}
+                  />
+                </button>
+              </div>
+
+              <div className="accordion-shell" data-open={showDeepHq ? 'true' : 'false'}>
+                <div className="accordion-inner">
+                  <div className="pt-6 space-y-7">
+                    <TacticalIntel
+                      slayMatrix={tacticalIntel.slayMatrix}
+                      clutch={tacticalIntel.clutch}
+                      hpHillControl={tacticalIntel.hpHillControl}
+                      scrimVsTourney={tacticalIntel.scrimVsTourney}
+                      seriesIntel={tacticalIntel.seriesIntel}
+                    />
+                    <div className="pt-5 border-t border-white/[0.06]">
+                      <TierPerformance tierList={tierList} />
+                    </div>
+                    <div className="pt-5 border-t border-white/[0.06]">
+                      <OpponentList opponentList={opponentList} onSelectOpponent={jumpToOpponent} />
+                    </div>
+                  </div>
+                </div>
+              </div>
             </section>
           )}
 
-          {/* MAPS TAB (NEW) */}
           {activeTab === 'maps' && (
             <section className="animate-fadeIn">
-              <MapsTab matches={filteredMatches} />
+              <MapsTab
+                matches={filteredMatches}
+                initialMode={mapsModeJump}
+                onOpenMatch={jumpToMatch}
+                showToast={showToast}
+              />
             </section>
           )}
 
-          {/* MATCHES TAB */}
           {activeTab === 'matches' && (
             <section className="animate-fadeIn">
               <MatchList
-                key={filter}
                 matches={filteredMatches}
                 onSaveMatch={handleSaveFullMatch}
                 onDeleteMatch={handleDeleteMatch}
                 onOpenScrimModal={handleOpenScrimModal}
+                onApplyAlias={handleApplyAlias}
+                initialSearch={matchSearchJump}
+                initialExpandedId={matchExpandJump}
                 showToast={showToast}
               />
             </section>
           )}
 
-          {/* PLAYERS TAB */}
           {activeTab === 'players' && (
-            <section className="animate-fadeIn">
-              <div className="flex items-center justify-between mb-3">
-                <h2 className="text-lg font-display text-white flex items-center gap-2 m-0">
-                  <span className="w-1 h-3.5 bg-[#f5b700] inline-block"></span>
-                  PLAYER PERFORMANCE ({playerStats.length})
-                </h2>
-                <button
-                  type="button"
-                  onClick={() => setIsAliasModalOpen(true)}
-                  className="px-2.5 py-1 bg-[#111723] hover:bg-[#161e2e] border border-[#354b6d] hover:border-[#f5b700] text-[#f5b700] text-xs font-display flex items-center gap-1.5 transition-all clip-corner-sm cursor-pointer shadow-[0_0_8px_rgba(245,183,0,0.15)]"
-                >
-                  <Users size={13} />
-                  <span>ROSTER & ALIASES</span>
-                </button>
+            <section className="animate-fadeIn space-y-5">
+              {/* Single calm Roster toolbar */}
+              <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5 flex-wrap">
+                  <div className="relative flex-1 sm:flex-none">
+                    <Search size={14} className="absolute left-3 top-2.5 text-[#8b95a5]" />
+                    <input
+                      type="text"
+                      value={playerSearch}
+                      onChange={e => setPlayerSearch(e.target.value)}
+                      placeholder="Find player..."
+                      className="w-full sm:w-44 bg-white/[0.04] border border-white/[0.06] focus:border-[#e8b225]/60 text-white text-sm pl-8 pr-7 py-1.5 rounded-full outline-none transition-colors"
+                    />
+                    {playerSearch && (
+                      <button
+                        type="button"
+                        onClick={() => setPlayerSearch('')}
+                        className="absolute right-2.5 top-2 text-[#8b95a5] hover:text-white cursor-pointer"
+                      >
+                        <X size={13} />
+                      </button>
+                    )}
+                  </div>
+
+                  <FilterPills
+                    compact
+                    options={PLAYER_MODE_OPTIONS}
+                    value={playerModeFilter}
+                    onChange={setPlayerModeFilter}
+                  />
+                </div>
+
+                <div className="flex items-center gap-2 flex-wrap">
+                  {/* Compact Sort selector */}
+                  <div className="flex items-center bg-white/[0.04] border border-white/[0.06] rounded-full px-2.5 py-1 gap-1.5">
+                    <select
+                      value={sortKey}
+                      onChange={e => setSortKey(e.target.value)}
+                      aria-label="Sort players by"
+                      className="bg-transparent text-xs text-[#e2e8f0] outline-none cursor-pointer"
+                    >
+                      <option value="impact" className="bg-[#0f131a]">Sort: Impact</option>
+                      <option value="kd" className="bg-[#0f131a]">Sort: K/D</option>
+                      <option value="kpm" className="bg-[#0f131a]">Sort: KPM</option>
+                      <option value="killShare" className="bg-[#0f131a]">Sort: Kill%</option>
+                      <option value="objShare" className="bg-[#0f131a]">Sort: OBJ%</option>
+                      <option value="formDelta" className="bg-[#0f131a]">Sort: Form</option>
+                      <option value="tierDiff" className="bg-[#0f131a]">Sort: Big Game</option>
+                      <option value="win" className="bg-[#0f131a]">Sort: Win%</option>
+                      <option value="games" className="bg-[#0f131a]">Sort: Maps</option>
+                    </select>
+                    <button
+                      type="button"
+                      onClick={() => setSortAsc(prev => !prev)}
+                      title={sortAsc ? 'Ascending' : 'Descending'}
+                      className="text-[#8b95a5] hover:text-[#e8b225] cursor-pointer"
+                    >
+                      <ArrowUpDown size={12} />
+                    </button>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => setViewMode(v => (v === 'cards' ? 'table' : 'cards'))}
+                    className="p-2 rounded-full bg-white/[0.04] border border-white/[0.06] hover:border-white/20 text-[#9aa5b5] hover:text-white cursor-pointer transition-colors"
+                    title={viewMode === 'cards' ? 'Table view' : 'Card view'}
+                  >
+                    {viewMode === 'cards' ? <Table size={14} /> : <LayoutGrid size={14} />}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setIsCompareModalOpen(true)}
+                    className="px-3 py-1.5 rounded-full bg-white/[0.04] border border-white/[0.06] hover:border-[#e8b225]/50 text-[#e2e8f0] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                  >
+                    <GitCompareArrows size={13} className="text-[#e8b225]" />
+                    Compare
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setIsAliasModalOpen(true)}
+                    className="px-3 py-1.5 rounded-full bg-[#e8b225]/12 hover:bg-[#e8b225]/20 text-[#f5c84c] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                  >
+                    <Users size={13} />
+                    Aliases
+                  </button>
+                </div>
               </div>
-              <SortBar
-                sortKey={sortKey}
-                onSortChange={setSortKey}
-                viewMode={viewMode}
-                onViewModeToggle={() => setViewMode(v => v === 'cards' ? 'table' : 'cards')}
-              />
+
               {viewMode === 'cards' ? (
-                <PlayerCardsGrid players={playerStats} matches={filteredMatches} />
+                <PlayerCardsGrid
+                  players={playerStats}
+                  matches={filteredMatches}
+                  highlightedPlayer={highlightedPlayer}
+                />
               ) : (
-                <PlayerTableView players={playerStats} sortKey={sortKey} onSortChange={setSortKey} />
+                <PlayerTableView
+                  players={playerStats}
+                  sortKey={sortKey}
+                  onSortChange={handleSortChange}
+                />
               )}
             </section>
           )}
 
-          {/* ADD MATCH TAB */}
           {activeTab === 'add' && (
             <section className="animate-fadeIn">
               <BatchUploadModal
                 matches={matches}
-                onMatchSaved={loadMatches}
+                onMatchSaved={handleMatchSavedFromUpload}
+                onApplyAlias={handleApplyAlias}
                 showToast={showToast}
                 onOpenScrimModal={handleOpenScrimModal}
                 onOpenAliasModal={() => setIsAliasModalOpen(true)}
+                onGoToMatches={() => changeTab('matches')}
               />
             </section>
           )}
-
         </main>
       </div>
 
-      {/* MODALS */}
       <AliasManagerModal
         isOpen={isAliasModalOpen}
         onClose={() => setIsAliasModalOpen(false)}
         matches={matches}
         onAliasesUpdated={loadMatches}
+      />
+
+      <PlayerCompareModal
+        isOpen={isCompareModalOpen}
+        onClose={() => setIsCompareModalOpen(false)}
+        players={playerStats}
       />
 
       <ScrimCardModal
@@ -285,7 +564,11 @@ export default function App() {
 
       <MobileNav activeTab={activeTab} onTabChange={changeTab} />
 
-      <Toast message={toastMessage} />
+      <Toast
+        message={toast.message}
+        actionLabel={toast.actionLabel}
+        onAction={toast.onAction}
+      />
     </div>
   );
 }

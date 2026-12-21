@@ -1,83 +1,115 @@
 import React from 'react';
-import { THEME_CLASSES } from '../../config/theme';
+import { Copy, ArrowRight } from 'lucide-react';
+import { DivergingBarChart } from '../common/Charts';
+import { formatDraftSheetText } from '../../engine/mapEvaluation';
 
-export default function MapVetoTable({ vetoList }) {
-  if (!vetoList || !vetoList.length) {
-    return (
-      <div className="mb-6">
-        <h2 className="text-lg font-display text-white flex items-center gap-2 mb-2.5">
-          <span className="w-1 h-3.5 bg-primary inline-block"></span>
-          MAP VETO & PICK STRATEGY
-        </h2>
-        <p className="text-xs text-[#7d90a6] font-mono-num">Play 2+ matches per map to view draft recommendations.</p>
-      </div>
-    );
-  }
+export default function MapVetoTable({ vetoList = [], modeSummary = [], onOpenMaps, showToast }) {
+  const handleCopyDraft = async () => {
+    const text = formatDraftSheetText(vetoList);
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      if (showToast) showToast('Draft sheet copied for Discord.');
+    } catch {
+      if (showToast) showToast('Could not access clipboard.');
+    }
+  };
+
+  const ranked = vetoList
+    .filter(m => m.played >= 2)
+    .slice()
+    .sort((a, b) => b.weightedMargin - a.weightedMargin);
+  const picks = ranked.slice(0, 3);
+  const bans = ranked.slice(-3).filter(b => !picks.some(p => p.name === b.name));
+  const chartItems = [...picks, ...bans].map(item => ({
+    key: item.name,
+    label: item.map,
+    sublabel: `${item.mode} · ${item.wins}–${item.losses}`,
+    value: Math.round(item.weightedMargin),
+    modeId: item.modeId,
+    color: item.status === 'AUTO-BAN' ? '#f43f5e' : item.weightedMargin >= 8 ? '#22c55e' : '#e8b225'
+  }));
 
   return (
-    <div className="mb-6">
-      <h2 className="text-lg font-display text-white flex items-center gap-2 mb-2.5">
-        <span className="w-1 h-3.5 bg-primary inline-block"></span>
-        MAP VETO & PICK STRATEGY
-      </h2>
+    <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 mb-7 pt-5 border-t border-white/[0.06]">
+      {/* Mode Win-Rate Bars */}
+      <div className="lg:col-span-5 glass-card p-6 flex flex-col justify-between gap-4">
+        <div className="flex items-center justify-between">
+          <h2 className="text-lg font-display font-medium text-white tracking-wide m-0">
+            MODE WIN RATES
+          </h2>
+          {onOpenMaps && (
+            <button
+              type="button"
+              onClick={() => onOpenMaps('ALL')}
+              className="text-xs text-[#8b95a5] hover:text-[#f5c84c] flex items-center gap-1 cursor-pointer transition-colors"
+            >
+              Maps <ArrowRight size={12} />
+            </button>
+          )}
+        </div>
 
-      <div className="overflow-x-auto border border-[#223046] bg-[#111723] clip-corner-sm">
-        <table className="w-full text-left font-mono-num text-xs border-collapse">
-          <thead>
-            <tr className="border-b border-[#223046] text-[#7d90a6] bg-[#0c111a]/80">
-              <th className="py-2 px-3 font-semibold">MAP - MODE</th>
-              <th className="py-2 px-2 text-right font-semibold">PLAYED</th>
-              <th className="py-2 px-2 text-right font-semibold">RECORD</th>
-              <th className="py-2 px-2 text-right font-semibold">TIER-WT WIN%</th>
-              <th className="py-2 px-2 text-right font-semibold">WEIGHTED MARGIN</th>
-              <th className="py-2 px-3 text-right font-semibold">RECOMMENDATION</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-[#223046]/50">
-            {vetoList.map((item, idx) => {
-              const isPick = item.recommendation === 'AUTO-PICK';
-              const isBan = item.recommendation === 'AUTO-BAN';
-              return (
-                <tr key={idx} className="hover:bg-[#161e2e]/50 transition-colors">
-                  <td className="py-2 px-3 font-display text-sm font-semibold text-white tracking-wide">
-                    {item.name}
-                  </td>
-                  <td className="py-2 px-2 text-right text-[#f0f4f8]">{item.played}</td>
-                  <td className="py-2 px-2 text-right text-[#7d90a6]">
-                    <span className="text-win">{item.wins}</span> -{' '}
-                    <span className="text-loss">{item.losses}</span>
-                  </td>
-                  <td className="py-2 px-2 text-right font-bold text-white">
-                    {item.weightedWinRate !== undefined ? `${item.weightedWinRate}%` : `${item.winRate}%`}
-                    <span className="text-[10px] text-[#7d90a6] font-normal block">{item.winRate}% raw</span>
-                  </td>
-                  <td
-                    className={`py-2 px-2 text-right font-bold ${
-                      (item.weightedMargin ?? 0) >= 0 ? 'text-[#10b981]' : 'text-[#ff334b]'
-                    }`}
-                  >
-                    {item.weightedMargin !== undefined
-                      ? (item.weightedMargin >= 0 ? `+${item.weightedMargin}%` : `${item.weightedMargin}%`)
-                      : `${item.avgDiff > 0 ? `+${item.avgDiff}` : item.avgDiff}`}
-                  </td>
-                  <td className="py-2 px-3 text-right">
-                    <span
-                      className={`inline-block text-[11px] font-display font-bold px-2 py-0.5 border ${
-                        isPick
-                          ? THEME_CLASSES.badgeWin
-                          : isBan
-                          ? THEME_CLASSES.badgeLoss
-                          : THEME_CLASSES.badgeNeutral
-                      }`}
-                    >
-                      {item.recommendation}
+        <div className="space-y-5">
+          {modeSummary.map(mode => {
+            const barColor =
+              mode.winRate >= 60 ? '#22c55e' : mode.winRate >= 45 ? '#e8b225' : '#f43f5e';
+            return (
+              <button
+                key={mode.id}
+                type="button"
+                onClick={() => onOpenMaps && onOpenMaps(mode.id)}
+                className="w-full text-left space-y-2 group cursor-pointer"
+              >
+                <div className="flex items-baseline justify-between">
+                  <span className="font-display font-medium text-white text-lg tracking-wide group-hover:text-[#f5c84c] transition-colors">
+                    {mode.label}
+                  </span>
+                  <span className="text-sm font-medium">
+                    <span className="text-white">{mode.games ? `${mode.winRate}%` : '—'}</span>
+                    <span className="text-[#8b95a5] ml-2 text-xs font-normal">
+                      {mode.wins}–{mode.losses}
                     </span>
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
+                  </span>
+                </div>
+                <div className="h-2 bg-white/[0.06] rounded-full overflow-hidden">
+                  <div
+                    className="h-full rounded-full transition-all duration-700"
+                    style={{ width: `${mode.games ? mode.winRate : 0}%`, backgroundColor: barColor }}
+                  />
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Picks vs Bans Snapshot */}
+      <div className="lg:col-span-7 glass-card p-6 space-y-4">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-lg font-display font-medium text-white tracking-wide m-0">
+            MAP STRENGTH
+          </h2>
+          <button
+            type="button"
+            onClick={handleCopyDraft}
+            className="px-3 py-1 rounded-full bg-white/[0.05] hover:bg-[#e8b225]/15 text-[#cbd5e1] hover:text-[#f5c84c] text-xs flex items-center gap-1.5 cursor-pointer transition-colors"
+          >
+            <Copy size={12} />
+            Copy Veto
+          </button>
+        </div>
+
+        {chartItems.length === 0 ? (
+          <p className="text-sm text-[#8b95a5] py-8 text-center m-0">
+            Play 2+ matches per map to see picks and bans.
+          </p>
+        ) : (
+          <DivergingBarChart
+            items={chartItems}
+            maxAbs={45}
+            onSelect={(item) => onOpenMaps && onOpenMaps(item.modeId)}
+          />
+        )}
       </div>
     </div>
   );

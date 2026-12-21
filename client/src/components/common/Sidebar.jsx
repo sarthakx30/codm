@@ -9,15 +9,15 @@ import {
   Shield,
   ChevronRight
 } from 'lucide-react';
-import { APP_VERSION } from '../../config/version';
+import { APP_VERSION, APP_SUBTITLE } from '../../config/version';
 import { THEME_CLASSES } from '../../config/theme';
 
 const NAV_ITEMS = [
-  { id: 'overview', label: 'OVERVIEW', subtitle: 'Tactical Intel & Records', icon: LayoutDashboard },
-  { id: 'maps', label: 'MAPS', subtitle: 'Mode Pools & Optimal Squads', icon: Compass, badge: 'NEW' },
-  { id: 'matches', label: 'MATCHES', subtitle: 'History & Scrim Reports', icon: Swords },
-  { id: 'players', label: 'PLAYERS', subtitle: 'Roster & Efficiency (MER)', icon: Users },
-  { id: 'add', label: 'ADD MATCH', subtitle: 'Gemini Screenshot OCR', icon: PlusCircle }
+  { id: 'overview', label: 'HQ', subtitle: 'Pulse, Draft & Threats', icon: LayoutDashboard },
+  { id: 'maps', label: 'MAPS', subtitle: 'Veto Sheet & Starting 5', icon: Compass },
+  { id: 'matches', label: 'MATCHES', subtitle: 'Series & Scoreboards', icon: Swords },
+  { id: 'players', label: 'ROSTER', subtitle: 'Roles, Form & Compare', icon: Users },
+  { id: 'add', label: 'ADD MATCH', subtitle: 'OCR Upload & Verify', icon: PlusCircle }
 ];
 
 export default function Sidebar({
@@ -25,9 +25,25 @@ export default function Sidebar({
   onTabChange,
   isWaking,
   wakingMsg,
+  serverError,
+  loading,
   matchCount = 0,
   onOpenAliasModal
 }) {
+  const statusDot = serverError
+    ? 'bg-[#ff334b] animate-ping'
+    : isWaking || loading
+    ? 'bg-[#f5b700] animate-pulse'
+    : 'bg-[#10b981]';
+
+  const statusText = serverError
+    ? 'OFFLINE'
+    : isWaking
+    ? 'WAKING...'
+    : loading
+    ? 'SYNCING...'
+    : 'ONLINE';
+
   return (
     <aside className="hidden lg:flex fixed top-0 bottom-0 left-0 w-64 xl:w-72 bg-[#0c111a]/98 backdrop-blur-xl border-r border-[#223046] z-40 flex-col shadow-2xl">
       <div className="flex flex-col h-full select-none">
@@ -39,35 +55,37 @@ export default function Sidebar({
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <h1 className="font-display font-extrabold text-white text-lg tracking-wider m-0 leading-none flex items-baseline gap-1.5">
+                <h1 className="font-display font-semibold text-white text-lg tracking-wider m-0 leading-none flex items-baseline gap-1.5">
                   <span>HORIZON</span>
                   <span className="text-xs font-mono-num font-bold text-[#f5b700] tracking-wider uppercase">
                     TATTA
                   </span>
                 </h1>
-                <span className={`text-[10px] font-mono-num ${THEME_CLASSES.badgeGold} px-1.5 py-0.2 rounded-xs font-bold`}>
+                <span className={`text-[10px] font-mono-num ${THEME_CLASSES.badgeGold} px-1.5 rounded-xs font-bold`}>
                   {APP_VERSION}
                 </span>
               </div>
-              <span className="text-[10px] font-mono-num text-[#8292a8] tracking-wider block mt-0.5">
-                Tactical Analysis & Team Tracking Application
+              <span className="text-[10px] font-mono-num text-[#7d90a6] tracking-wider block mt-0.5 leading-tight">
+                {APP_SUBTITLE}
               </span>
             </div>
           </div>
 
-          {/* Database status chip */}
-          <div className="mt-3.5 flex items-center justify-between bg-[#111622] border border-[#243044] px-2.5 py-1 rounded text-[11px] font-mono-num">
+          {/* Live Database status chip */}
+          <div className="mt-3.5 flex items-center justify-between bg-[#111723] border border-[#243044] px-2.5 py-1 rounded text-[11px] font-mono-num">
             <div className="flex items-center gap-1.5">
-              <span className={`w-2 h-2 rounded-full ${isWaking ? 'bg-[#f5b700] animate-ping' : 'bg-[#10b981]'}`} />
-              <span className="text-[#a0aec0]">{isWaking ? 'WAKING...' : 'SYSTEM // ONLINE'}</span>
+              <span className={`w-2 h-2 rounded-full ${statusDot}`} />
+              <span className={serverError ? 'text-[#ff334b] font-bold' : 'text-[#a0aec0]'}>
+                {statusText}
+              </span>
             </div>
-            <span className="text-[#f5b700] font-bold">{matchCount} MATCHES</span>
+            <span className="text-[#f5b700] font-bold">{matchCount} MAPS</span>
           </div>
         </div>
 
         {/* Navigation Links */}
         <div className="p-3 flex-1 overflow-y-auto space-y-1">
-          <div className="px-3 py-1.5 text-[10px] font-mono-num uppercase tracking-widest text-[#8292a8]">
+          <div className="px-3 py-1.5 text-[10px] font-mono-num uppercase tracking-widest text-[#5a6b82]">
             Command Deck
           </div>
 
@@ -77,29 +95,23 @@ export default function Sidebar({
             return (
               <button
                 key={item.id}
+                type="button"
                 onClick={() => onTabChange(item.id)}
                 className={`w-full flex items-center justify-between px-3 py-2.5 rounded-sm transition-all group cursor-pointer text-left ${
                   isActive
-                    ? 'bg-gradient-to-r from-[#f5b700]/15 to-transparent border-l-4 border-l-[#f5b700] text-white font-bold shadow-[inset_0_0_12px_rgba(245,183,0,0.1)]'
-                    : 'text-[#8292a8] hover:text-white hover:bg-[#111622]'
+                    ? 'bg-gradient-to-r from-[#f5b700]/15 to-transparent border-l-4 border-l-[#f5b700] text-white font-bold shadow-[inset_0_0_12px_rgba(245,183,0,0.08)]'
+                    : 'text-[#7d90a6] hover:text-white hover:bg-[#111723]'
                 }`}
               >
                 <div className="flex items-center gap-3">
                   <Icon
                     size={18}
                     className={`transition-colors ${
-                      isActive ? 'text-[#f5b700]' : 'text-[#8292a8] group-hover:text-white'
+                      isActive ? 'text-[#f5b700]' : 'text-[#7d90a6] group-hover:text-white'
                     }`}
                   />
                   <div>
-                    <div className="flex items-center gap-2">
-                      <span className="font-display tracking-wider text-sm">{item.label}</span>
-                      {item.badge && (
-                        <span className="bg-[#f5b700] text-black text-[9px] font-bold px-1.5 py-0.2 rounded-xs font-mono-num">
-                          {item.badge}
-                        </span>
-                      )}
-                    </div>
+                    <span className="font-display tracking-wider text-sm block">{item.label}</span>
                     <span className="text-[10px] font-mono-num text-[#5a6b82] block">
                       {item.subtitle}
                     </span>
@@ -108,23 +120,22 @@ export default function Sidebar({
                 <ChevronRight
                   size={14}
                   className={`transition-transform ${
-                    isActive ? 'text-[#f5b700] translate-x-0.5' : 'text-transparent group-hover:text-[#8292a8]'
+                    isActive ? 'text-[#f5b700] translate-x-0.5' : 'text-transparent group-hover:text-[#7d90a6]'
                   }`}
                 />
               </button>
             );
           })}
 
-          {/* Tactical Quick Actions */}
           {onOpenAliasModal && (
             <div className="pt-4 px-3 space-y-2">
-              <div className="text-[10px] font-mono-num uppercase tracking-widest text-[#8292a8] mb-1.5">
-                Tactical Operations
+              <div className="text-[10px] font-mono-num uppercase tracking-widest text-[#5a6b82] mb-1.5">
+                Operations
               </div>
-
               <button
+                type="button"
                 onClick={onOpenAliasModal}
-                className="w-full flex items-center justify-between px-3 py-2 bg-[#111622] hover:bg-[#171f2e] border border-[#384864] hover:border-[#f5b700] text-xs font-display text-[#f5b700] rounded-sm transition-all cursor-pointer shadow-[0_0_10px_rgba(245,183,0,0.1)] group"
+                className="w-full flex items-center justify-between px-3 py-2 bg-[#111723] hover:bg-[#171f2e] border border-[#243044] hover:border-[#f5b700] text-xs font-display text-[#f5b700] rounded-sm transition-all cursor-pointer group"
               >
                 <div className="flex items-center gap-2">
                   <Tag size={14} />
@@ -136,11 +147,13 @@ export default function Sidebar({
           )}
         </div>
 
-        {/* Sidebar Footer */}
+        {/* Footer */}
         <div className="p-4 border-t border-[#243044] bg-[#0a0d14]/80 text-[10px] font-mono-num text-[#5a6b82]">
           <div className="flex items-center justify-between">
-            <span>CODM ANALYTICS // {APP_VERSION}</span>
-            <span className="text-[#f5b700] font-bold">READY</span>
+            <span>HORIZON {APP_VERSION}</span>
+            <span className={serverError ? 'text-[#ff334b] font-bold' : 'text-[#f5b700] font-bold'}>
+              {serverError ? 'ERROR' : 'READY'}
+            </span>
           </div>
           {wakingMsg && (
             <div className="mt-1 text-[#ffd700] animate-pulse">

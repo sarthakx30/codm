@@ -33,3 +33,39 @@ async def delete_alias(raw_name: str) -> bool:
     rows = await db.execute("DELETE FROM aliases WHERE raw_name = ?", (raw_name.strip(),))
     return rows > 0
 
+async def apply_alias_and_rename(
+    raw_name: str,
+    canonical_name: str,
+    update_history: bool = True
+) -> int:
+    """Save an alias mapping and optionally rename matching match_players rows atomically."""
+    clean_raw = raw_name.strip()
+    clean_canonical = canonical_name.strip()
+    now_iso = datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+    rows_updated = 0
+    batch = [
+        (
+            """
+            INSERT INTO aliases (raw_name, canonical_name, created_at)
+            VALUES (?, ?, ?)
+            ON CONFLICT(raw_name) DO UPDATE SET canonical_name=excluded.canonical_name;
+            """,
+            (clean_raw, clean_canonical, now_iso)
+        )
+    ]
+
+    if update_history:
+        count_row = await db.fetch_one(
+            "SELECT COUNT(*) as count FROM match_players WHERE LOWER(TRIM(name)) = LOWER(TRIM(?))",
+            (clean_raw,)
+        )
+        rows_updated = int(count_row["count"]) if count_row else 0
+        batch.append((
+            "UPDATE match_players SET name = ? WHERE LOWER(TRIM(name)) = LOWER(TRIM(?))",
+            (clean_canonical, clean_raw)
+        ))
+
+    await db.execute_batch(batch)
+    return rows_updated
+

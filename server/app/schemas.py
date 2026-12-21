@@ -28,7 +28,7 @@ class MatchBase(BaseModel):
     tier: str = Field(default="", pattern=r"^(|[Tt][123][HhMmLl])$")
     game_type: str = ""
 
-    @field_validator("tier")
+    @field_validator("tier", mode="before")
     @classmethod
     def normalize_tier_value(cls, value: str) -> str:
         return normalize_tier(value) or ""
@@ -55,7 +55,7 @@ class MatchUpdate(BaseModel):
     mode: Optional[str] = None
     game_type: Optional[str] = None
 
-    @field_validator("tier")
+    @field_validator("tier", mode="before")
     @classmethod
     def normalize_tier_value(cls, value: Optional[str]) -> Optional[str]:
         return normalize_tier(value)
@@ -83,6 +83,17 @@ class MatchSaveRequest(BaseModel):
 class ParseResponse(BaseModel):
     match: MatchOut
     duplicate: bool
+
+class AliasApplyRequest(BaseModel):
+    raw_name: str = Field(..., min_length=1, max_length=60)
+    canonical_name: str = Field(..., min_length=1, max_length=60)
+    update_history: bool = True
+
+class AliasApplyResponse(BaseModel):
+    saved: bool
+    raw_name: str
+    canonical_name: str
+    rows_updated: int
 
 class HealthResponse(BaseModel):
     status: str

@@ -1,209 +1,303 @@
-import React from 'react';
+import React, { useMemo, useState } from 'react';
 import Sparkline from './Sparkline';
 import DivergenceBar from './DivergenceBar';
+import ConfidenceDots from '../common/ConfidenceDots';
+import { RadarChart, TrendAreaChart } from '../common/Charts';
 import { getPlayerMapBreakdown, getPlayerMapHighlights } from '../../engine/playerAnalytics';
+import { THEME_CLASSES } from '../../config/theme';
+import { ChevronDown } from 'lucide-react';
 
-export default function PlayerCardsGrid({ players = [], matches = [] }) {
+function buildRadarValues(p) {
+  return [
+    Math.min(100, Math.round((p.killShare || 0) * 3.4)),
+    Math.min(100, Math.round((p.hpGames > 0 ? p.objShare : p.scoreShare || 0) * 2.4)),
+    Math.min(100, Math.round(Math.max(0, 100 - (p.deathShare || 20) * 2.4))),
+    Math.min(100, Math.round((p.assistShare || 0) * 3.2)),
+    Math.min(100, Math.round(((p.impact || 0) / 130) * 100))
+  ];
+}
+
+const RADAR_AXES = ['SLAY', 'OBJ', 'SURV', 'SUP', 'IMP'];
+
+export default function PlayerCardsGrid({
+  players = [],
+  matches = [],
+  highlightedPlayer = ''
+}) {
+  const [expandedSet, setExpandedSet] = useState(() =>
+    highlightedPlayer ? new Set([highlightedPlayer]) : new Set()
+  );
+
+  const breakdownsByPlayer = useMemo(() => {
+    const map = {};
+    players.forEach(p => {
+      const breakdown = getPlayerMapBreakdown(matches, p.name);
+      map[p.name] = {
+        breakdown,
+        highlights: getPlayerMapHighlights(breakdown)
+      };
+    });
+    return map;
+  }, [players, matches]);
+
+  const toggleExpand = (name) => {
+    setExpandedSet(prev => {
+      const next = new Set(prev);
+      if (next.has(name)) next.delete(name);
+      else next.add(name);
+      return next;
+    });
+  };
+
   if (!players.length) {
-    return <p className="text-xs text-[#7d90a6] font-mono-num">No players recorded yet.</p>;
+    return <p className="text-xs text-[#7d90a6] font-mono-num">No players match the current filters.</p>;
   }
 
+  const teamBaseline = [68, 48, 52, 64, 72];
+
   return (
-    <div className="space-y-4 mb-6">
+    <div className="space-y-3 mb-6">
       {players.map(p => {
-        const netSign = p.netSpread >= 0 ? '+' : '';
-        const tierSign = p.tierDiff >= 0 ? '+' : '';
-        const tierColor = p.tierDiff >= 0 ? 'text-[#10b981]' : 'text-[#ff334b]';
-        const breakdown = getPlayerMapBreakdown(matches, p.name);
-        const highlights = getPlayerMapHighlights(breakdown);
+        const isExpanded = expandedSet.has(p.name) || highlightedPlayer === p.name;
+        const { breakdown, highlights } = breakdownsByPlayer[p.name] || { breakdown: [], highlights: {} };
+        const roleInfo = p.roleInfo || { role: p.roleTag, reason: '', confidence: { level: 'LOW', dots: 1 } };
+        const formPos = (p.formDelta ?? 0) >= 0;
+        const sparkColor =
+          p.formDelta === null ? '#f5b700' : p.formDelta >= 3 ? '#10b981' : p.formDelta <= -3 ? '#ff334b' : '#f5b700';
+
+        const trendData = (p.trend || []).map((val, idx) => ({
+          value: val,
+          label: `Match ${idx + 1}`,
+          sublabel: 'Impact',
+          color: val >= p.impact ? '#10b981' : '#f5b700'
+        }));
+
+        const consistencyStyle =
+          p.consistency?.label === 'LOCKED IN'
+            ? THEME_CLASSES.badgeWin
+            : p.consistency?.label === 'SWINGY'
+            ? THEME_CLASSES.badgeLoss
+            : THEME_CLASSES.badgeNeutral;
 
         return (
           <div
             key={p.name}
-            className="bg-[#0b101b] border border-[#1a2438] border-l-4 border-l-[#f5b700] p-5 sm:p-6 transition-all shadow-xl"
+            className="glass-card overflow-hidden transition-all hover:border-white/15"
           >
-            {/* Top row: Name, Role tag, MVP badge */}
-            <div className="flex items-center justify-between mb-4">
-              <div className="flex items-center gap-3">
-                <span className="text-2xl sm:text-3xl font-extrabold font-display text-white tracking-wide">
-                  {p.name}
-                </span>
-                <span className="text-xs font-display border border-[#00e5ff]/50 bg-[#00e5ff]/10 text-[#00e5ff] px-2 py-0.5 tracking-wider uppercase font-bold">
-                  {p.roleTag}
-                </span>
-              </div>
-              {p.mvp > 0 && (
-                <div className="border border-[#ffd700]/60 bg-[#f5b700]/15 text-[#ffd700] font-display text-xs font-bold px-2.5 py-0.5 tracking-wider">
-                  {p.mvp} MVPS
-                </div>
-              )}
-            </div>
-
-            {/* Open 4-Column Metric Matrix (Row 1) */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 sm:gap-6 mb-4">
-              <div>
-                <div className="text-[11px] font-mono-num font-semibold text-[#7d90a6] uppercase tracking-wider mb-1">
-                  K/D
-                </div>
-                <div className="font-mono-num text-2xl sm:text-3xl font-extrabold text-white tracking-tight leading-none">
-                  {p.kd.toFixed(2)}
-                </div>
-              </div>
-              <div>
-                <div className="text-[11px] font-mono-num font-semibold text-[#7d90a6] uppercase tracking-wider mb-1">
-                  KPM
-                </div>
-                <div className="font-mono-num text-2xl sm:text-3xl font-extrabold text-white tracking-tight leading-none">
-                  {p.kpm.toFixed(1)}
-                </div>
-              </div>
-              <div>
-                <div className="text-[11px] font-mono-num font-semibold text-[#7d90a6] uppercase tracking-wider mb-1">
-                  KILL SHARE
-                </div>
-                <div className="font-mono-num text-2xl sm:text-3xl font-extrabold text-white tracking-tight leading-none">
-                  {Math.round(p.killShare)}%
-                </div>
-              </div>
-              <div>
-                <div className="text-[11px] font-mono-num font-semibold text-[#7d90a6] uppercase tracking-wider mb-1">
-                  NET +/-
-                </div>
-                <div className={`font-mono-num text-2xl sm:text-3xl font-extrabold tracking-tight leading-none ${p.netSpread >= 0 ? 'text-[#10b981]' : 'text-[#ff334b]'}`}>
-                  {netSign}{p.netSpread}
-                </div>
-              </div>
-            </div>
-
-            {/* Open 4-Column Metric Matrix (Row 2) */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 sm:gap-6 mb-4">
-              <div>
-                <div className="text-[11px] font-mono-num font-semibold text-[#7d90a6] uppercase tracking-wider mb-1">
-                  IMPACT
-                </div>
-                <div className="font-mono-num text-2xl sm:text-3xl font-extrabold text-white tracking-tight leading-none">
-                  {Math.round(p.impact)}
-                </div>
-              </div>
-              <div>
-                <div className="text-[11px] font-mono-num font-semibold text-[#7d90a6] uppercase tracking-wider mb-1">
-                  OBJ SHARE
-                </div>
-                <div className="font-mono-num text-2xl sm:text-3xl font-extrabold text-[#f5b700] tracking-tight leading-none">
-                  {Math.round(p.objShare)}%
-                </div>
-              </div>
-              <div>
-                <div className="text-[11px] font-mono-num font-semibold text-[#7d90a6] uppercase tracking-wider mb-1">
-                  T1/2 vs T3
-                </div>
-                <div className={`font-mono-num text-2xl sm:text-3xl font-extrabold tracking-tight leading-none ${tierColor}`}>
-                  {tierSign}{Math.round(p.tierDiff)}
-                </div>
-              </div>
-              <div>
-                <div className="text-[11px] font-mono-num font-semibold text-[#7d90a6] uppercase tracking-wider mb-1">
-                  WIN %
-                </div>
-                <div className="font-mono-num text-2xl sm:text-3xl font-extrabold text-white tracking-tight leading-none">
-                  {Math.round(p.win)}%
-                </div>
-              </div>
-            </div>
-
-            {/* Actionable Takeaway Chips (Stronghold & Vulnerable) */}
-            {(highlights.best || highlights.worst) && (
-              <div className="flex items-center gap-2 mb-4 flex-wrap">
-                {highlights.best && (
-                  <div
-                    className="flex items-center gap-1.5 text-xs font-mono-num font-bold bg-[#00e5ff]/10 border border-[#00e5ff]/40 text-[#00e5ff] px-2.5 py-1 rounded-xs"
-                    title={`+${highlights.best.delta}% composite efficiency vs teammates on ${highlights.best.label} (${highlights.best.played} games)`}
-                  >
-                    <span>STRONGHOLD:</span>
-                    <span className="text-white uppercase">{highlights.best.map}</span>
-                    <span className="text-[#00e5ff]">+{highlights.best.delta}%</span>
-                  </div>
-                )}
-                {highlights.worst && (
-                  <div
-                    className="flex items-center gap-1.5 text-xs font-mono-num font-bold bg-[#ff334b]/10 border border-[#ff334b]/40 text-[#ff334b] px-2.5 py-1 rounded-xs"
-                    title={`${highlights.worst.delta}% composite efficiency vs teammates on ${highlights.worst.label} (${highlights.worst.played} games)`}
-                  >
-                    <span>VULNERABLE:</span>
-                    <span className="text-white uppercase">{highlights.worst.map}</span>
-                    <span className="text-[#ff334b]">{highlights.worst.delta}%</span>
-                  </div>
-                )}
-              </div>
-            )}
-
-            {/* Metadata Summary & Right-Aligned Trend Sparkline */}
-            <div className="flex items-center justify-between text-xs font-mono-num text-[#7d90a6] mb-3">
-              <span>
-                {p.games} games · {p.avgHpTime > 0 ? `${Math.round(p.avgHpTime)}s OBJ` : '0s OBJ'}
-              </span>
-              <div className="flex items-center gap-2.5">
-                <span className="text-[11px] font-mono-num uppercase tracking-widest text-[#7d90a6]">
-                  TREND
-                </span>
-                <Sparkline points={p.trend} strokeColor="#00e5ff" />
-              </div>
-            </div>
-
-            {/* Collapsible Map-Mode Drilldown with Visual Divergence */}
-            {breakdown && breakdown.length > 0 && (
-              <details className="mt-3 pt-3 border-t border-[#1a2438] text-xs group" open>
-                <summary className="cursor-pointer font-display text-xs text-[#00e5ff] tracking-wider select-none hover:text-[#38bdf8] transition-colors flex items-center justify-between py-1">
-                  <span>▶ MAP EFFICIENCY & SQUAD DIVERGENCE ({breakdown.length})</span>
-                  <span className="text-[10px] text-[#7d90a6] font-mono-num font-normal group-open:hidden">
-                    Click to view map stats
+            {/* Simple, airy default card */}
+            <div className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-2 flex-wrap mb-1.5">
+                  <span className="text-2xl sm:text-3xl font-semibold font-display text-white tracking-wide leading-none">
+                    {p.name}
                   </span>
-                </summary>
-                <div className="overflow-x-auto mt-2">
-                  <table className="w-full text-left font-mono-num text-xs border-collapse min-w-[550px]">
-                    <thead>
-                      <tr className="border-b border-[#1f2b3e] text-[#7d90a6] text-[11px] uppercase tracking-wider">
-                        <th className="py-2.5 px-3 font-semibold">Map - Mode</th>
-                        <th className="py-2.5 px-2 text-center font-semibold">Games</th>
-                        <th className="py-2.5 px-3 text-right font-semibold">K/D (vs Team)</th>
-                        <th className="py-2.5 px-2 text-center font-semibold">Win %</th>
-                        <th className="py-2.5 px-3 text-left font-semibold">Efficiency vs Squad</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-[#172030]">
-                      {breakdown.map((row, rIdx) => (
-                        <tr key={rIdx} className="hover:bg-[#121929]/50 transition-colors">
-                          <td className="py-3 px-3">
-                            <span className="text-white font-bold text-xs uppercase block">{row.map}</span>
-                            <span className="text-[10px] text-[#60738a] uppercase block mt-0.5">{row.mode}</span>
-                          </td>
-                          <td className="py-3 px-2 text-center text-[#cbd5e1] font-mono-num text-xs">
-                            {row.played}
-                          </td>
-                          <td className="py-3 px-3 text-right">
-                            <span className="text-white font-bold text-xs font-mono-num block">{row.kd}</span>
-                            <span className="text-[10px] text-[#7d90a6] font-mono-num block">tm: {row.teamKd}</span>
-                          </td>
-                          <td className="py-3 px-2 text-center">
-                            <span className={`font-bold font-mono-num text-xs ${row.winRate >= 60 ? 'text-[#00e5ff]' : row.winRate <= 40 ? 'text-[#ff334b]' : 'text-white'}`}>
-                              {row.winRate}%
-                            </span>
-                          </td>
-                          <td className="py-3 px-3">
-                            <DivergenceBar
-                              delta={row.delta}
-                              rating={row.rating}
-                              tag={row.tag}
-                              componentDeltas={row.componentDeltas}
-                            />
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
+                  <span
+                    className={`text-[10px] font-medium px-2 py-0.5 rounded-full border inline-flex items-center gap-1.5 ${
+                      roleInfo.role === 'Unproven' ? THEME_CLASSES.badgeNeutral : THEME_CLASSES.badgeGold
+                    }`}
+                    title={roleInfo.reason}
+                  >
+                    {roleInfo.role}
+                    <ConfidenceDots confidence={roleInfo.confidence} games={p.games} />
+                  </span>
+                  {p.specialist && (
+                    <span
+                      className="text-[10px] font-medium px-2 py-0.5 rounded-full border border-[#22c55e]/30 bg-[#22c55e]/10 text-[#4ade80]"
+                      title={p.specialist.reason}
+                    >
+                      {p.specialist.tag}
+                    </span>
+                  )}
                 </div>
-              </details>
-            )}
+
+                <div className="flex items-center gap-3 text-[11px] font-mono-num text-[#7d90a6] flex-wrap">
+                  <span>{p.games} maps · {Math.round(p.win)}% WR</span>
+                  {p.formDelta !== null && (
+                    <span className={formPos ? 'text-[#10b981] font-bold' : 'text-[#ff334b] font-bold'}>
+                      L5 {formPos ? `+${p.formDelta}` : p.formDelta}
+                    </span>
+                  )}
+                  {highlights.best && (
+                    <span className="text-[#10b981]">★ {highlights.best.map}</span>
+                  )}
+                </div>
+              </div>
+
+              {/* 3 Hero Numbers + Sparkline + Expand */}
+              <div className="flex items-center justify-between sm:justify-end gap-5 shrink-0">
+                <div className="flex items-center gap-5 font-mono-num">
+                  <div className="text-right">
+                    <div className="text-[9px] text-[#7d90a6] uppercase">K/D</div>
+                    <div className="text-xl font-semibold text-white">{p.kd.toFixed(2)}</div>
+                  </div>
+                  <div className="text-right">
+                    <div className="text-[9px] text-[#7d90a6] uppercase">Impact</div>
+                    <div className="text-xl font-semibold text-[#f5b700]">{Math.round(p.impact)}</div>
+                  </div>
+                  <div className="text-right">
+                    <div className="text-[9px] text-[#7d90a6] uppercase">
+                      {p.hpGames > 0 ? 'OBJ%' : 'Kill%'}
+                    </div>
+                    <div className="text-xl font-semibold text-white">
+                      {p.hpGames > 0 ? `${Math.round(p.objShare)}%` : `${Math.round(p.killShare)}%`}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="hidden md:block">
+                  <Sparkline points={p.trend} strokeColor={sparkColor} />
+                </div>
+
+                <button
+                  type="button"
+                  aria-expanded={isExpanded}
+                  onClick={() => toggleExpand(p.name)}
+                  className="px-3 py-1.5 rounded-full bg-white/[0.045] hover:bg-[#e8b225]/15 text-[#cbd5e1] hover:text-[#f5c84c] text-xs font-medium inline-flex items-center gap-1 cursor-pointer transition-all"
+                >
+                  <span>{isExpanded ? 'Less' : 'More'}</span>
+                  <ChevronDown
+                    size={13}
+                    className={`transition-transform duration-300 ${isExpanded ? 'rotate-180' : ''}`}
+                  />
+                </button>
+              </div>
+            </div>
+
+            {/* Smooth Expandable Deep Analysis */}
+            <div className="accordion-shell" data-open={isExpanded ? 'true' : 'false'}>
+              <div className="accordion-inner">
+                <div className="px-5 pb-5 pt-4 border-t border-white/[0.06] bg-black/20 space-y-5">
+                {/* Summary Chips */}
+                <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono-num">
+                  <span className="text-[#a0aec0]">
+                    <strong className="text-[#f5b700]">Role:</strong> {roleInfo.reason}
+                  </span>
+                  {p.consistency?.label && p.consistency.label !== 'LOW DATA' && (
+                    <span className={`text-[10px] font-display px-2 py-0.5 rounded-full border ${consistencyStyle}`}>
+                      {p.consistency.label}
+                    </span>
+                  )}
+                  {p.tierDiff !== null && (
+                    <span className={`px-2 py-0.5 rounded-full bg-white/[0.05] font-bold ${p.tierDiff >= 0 ? 'text-[#10b981]' : 'text-[#ff334b]'}`}>
+                      Big Game {p.tierDiff >= 0 ? `+${Math.round(p.tierDiff)}` : Math.round(p.tierDiff)}
+                    </span>
+                  )}
+                  {p.withWithout?.delta !== null && p.withWithout.withoutGames >= 2 && (
+                    <span className={`px-2 py-0.5 rounded-full bg-white/[0.05] ${p.withWithout.delta >= 0 ? 'text-[#10b981]' : 'text-[#ff334b]'}`}>
+                      With/Without {p.withWithout.delta >= 0 ? `+${p.withWithout.delta}%` : `${p.withWithout.delta}%`}
+                    </span>
+                  )}
+                  {highlights.worst && (
+                    <span className="px-2 py-0.5 rounded-full bg-[#ff334b]/10 text-[#ff334b]">
+                      ▼ {highlights.worst.map} {highlights.worst.delta}%
+                    </span>
+                  )}
+                </div>
+
+                {/* Charts Row: Radar + Impact Form Curve + Mode Split Bars */}
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-center">
+                  <div className="lg:col-span-4 glass-card-subtle p-3 text-center">
+                    <div className="text-[10px] font-mono-num text-[#7d90a6] uppercase tracking-wider mb-1">
+                      Role Radar (vs Team Avg)
+                    </div>
+                    <RadarChart
+                      axes={RADAR_AXES}
+                      size={200}
+                      series={[
+                        { name: 'Team', values: teamBaseline, color: '#64748b', fill: 'transparent', dashed: true },
+                        { name: p.name, values: buildRadarValues(p), color: '#f5b700' }
+                      ]}
+                    />
+                  </div>
+
+                  <div className="lg:col-span-5 glass-card-subtle p-3.5">
+                    <div className="text-[10px] font-mono-num text-[#7d90a6] uppercase tracking-wider mb-1">
+                      Impact Form Curve
+                    </div>
+                    <TrendAreaChart
+                      data={trendData}
+                      height={150}
+                      color={sparkColor}
+                      formatValue={(v) => `${v} imp`}
+                      emptyText="Need 2+ maps for impact trend."
+                    />
+                  </div>
+
+                  <div className="lg:col-span-3 glass-card-subtle p-3.5 space-y-3">
+                    <div className="text-[10px] font-mono-num text-[#7d90a6] uppercase tracking-wider">
+                      Mode Split
+                    </div>
+                    {[
+                      ['hardpoint', 'HP', '#f5b700'],
+                      ['snd', 'S&D', '#10b981'],
+                      ['control', 'CTL', '#ffd700']
+                    ].map(([id, label, col]) => {
+                      const ms = p.modeBreakdown?.[id];
+                      const kdBar = ms ? Math.min(100, Math.round((ms.kd / 2.0) * 100)) : 0;
+                      return (
+                        <div key={id} className="space-y-1 text-[11px] font-mono-num">
+                          <div className="flex justify-between">
+                            <span className="text-white font-bold">{label}</span>
+                            <span className="text-[#7d90a6]">
+                              {ms ? `${ms.kd.toFixed(2)} KD (${ms.games}M)` : '—'}
+                            </span>
+                          </div>
+                          <div className="h-1.5 bg-white/[0.06] rounded-full overflow-hidden">
+                            <div className="h-full rounded-full" style={{ width: `${kdBar}%`, backgroundColor: col }} />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Map Breakdown Table */}
+                {breakdown.length > 0 && (
+                  <div className="overflow-x-auto pt-4 border-t border-white/[0.06]">
+                    <table className="w-full text-left font-mono-num text-xs border-collapse min-w-[540px]">
+                      <thead>
+                        <tr className="border-b border-white/[0.08] text-[#7d90a6] text-[10px] uppercase">
+                          <th className="py-2 px-2">Map - Mode</th>
+                          <th className="py-2 px-2 text-center">Maps</th>
+                          <th className="py-2 px-2 text-right">K/D (Team)</th>
+                          <th className="py-2 px-2 text-center">Win %</th>
+                          <th className="py-2 px-2 text-left">MER vs Squad</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-white/[0.04]">
+                        {breakdown.map((row, rIdx) => (
+                          <tr key={rIdx} className="hover:bg-white/[0.03]">
+                            <td className="py-2 px-2">
+                              <span className="text-white font-bold uppercase block">{row.map}</span>
+                              <span className="text-[10px] text-[#60738a]">{row.mode}</span>
+                            </td>
+                            <td className="py-2 px-2 text-center text-[#cbd5e1]">{row.played}</td>
+                            <td className="py-2 px-2 text-right">
+                              <span className="text-white font-bold block">{row.kd}</span>
+                              <span className="text-[10px] text-[#7d90a6]">tm {row.teamKd}</span>
+                            </td>
+                            <td className="py-2 px-2 text-center">
+                              <span className={`font-bold ${row.winRate >= 60 ? 'text-[#10b981]' : row.winRate <= 40 ? 'text-[#ff334b]' : 'text-white'}`}>
+                                {row.winRate}%
+                              </span>
+                            </td>
+                            <td className="py-2 px-2">
+                              <DivergenceBar
+                                delta={row.delta}
+                                rating={row.rating}
+                                tag={row.tag}
+                                componentDeltas={row.componentDeltas}
+                              />
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+                </div>
+              </div>
+            </div>
           </div>
         );
       })}

@@ -99,6 +99,16 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(aliases)
     }),
+  applyAlias: (rawName, canonicalName, updateHistory = true) =>
+    request('/aliases/apply', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        raw_name: rawName,
+        canonical_name: canonicalName,
+        update_history: updateHistory
+      })
+    }),
   deleteAlias: (rawName) =>
     request(`/aliases/${encodeURIComponent(rawName)}`, {
       method: 'DELETE'

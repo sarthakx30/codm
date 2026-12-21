@@ -1,6 +1,7 @@
-import React, { useState, useRef, useMemo } from 'react';
+import React, { useState, useRef, useMemo, useEffect } from 'react';
 import { api } from '../../api/client';
 import { calculateOpponents } from '../../engine/tierAnalytics';
+import { formatDiscordRecap } from '../../engine/seriesGrouping';
 import {
   GAME_TYPES,
   gameTypeLabel,
@@ -10,14 +11,30 @@ import {
   tierLabel
 } from '../../config/matchOptions';
 import { THEME_CLASSES } from '../../config/theme';
-import TierPicker from '../common/TierPicker';
 import TierSelect from '../common/TierSelect';
-import ModePicker from '../common/ModePicker';
-import GameTypePicker from '../common/GameTypePicker';
-import { UploadCloud, CheckCircle2, AlertTriangle, XCircle, ArrowRight, UserMinus, Users, Sparkles, Layers } from 'lucide-react';
+import MatchEditor from '../matches/MatchEditor';
+import StreamerLinkBanner from './StreamerLinkBanner';
+import {
+  findStreamerPlayers,
+  getKnownSquadPlayers,
+  replacePlayerNameInMatch
+} from '../../utils/streamerMode';
+import {
+  UploadCloud,
+  CheckCircle2,
+  AlertTriangle,
+  XCircle,
+  ArrowRight,
+  Sparkles,
+  Layers,
+  RotateCcw,
+  Copy,
+  Users
+} from 'lucide-react';
 
 function shrinkImage(file) {
   return new Promise(resolve => {
+    const objectUrl = URL.createObjectURL(file);
     const img = new Image();
     img.onload = () => {
       const scale = Math.min(1, 2000 / img.width);
@@ -26,287 +43,333 @@ function shrinkImage(file) {
       canvas.height = img.height * scale;
       const ctx = canvas.getContext('2d');
       ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      URL.revokeObjectURL(objectUrl);
       canvas.toBlob(blob => resolve(blob || file), 'image/jpeg', 0.88);
     };
-    img.onerror = () => resolve(file);
-    img.src = URL.createObjectURL(file);
+    img.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+      resolve(file);
+    };
+    img.src = objectUrl;
   });
 }
 
-export default function BatchUploadModal({ matches = [], onMatchSaved, showToast, onOpenScrimModal, onOpenAliasModal }) {
+export default function BatchUploadModal({
+  matches = [],
+  onMatchSaved,
+  onApplyAlias,
+  showToast,
+  onOpenScrimModal,
+  onOpenAliasModal,
+  onGoToMatches
+}) {
   const [queue, setQueue] = useState([]);
   const [queueIndex, setQueueIndex] = useState(0);
   const [lastSavedBatch, setLastSavedBatch] = useState([]);
   const [seriesOpponent, setSeriesOpponent] = useState('');
   const [seriesTier, setSeriesTier] = useState('');
   const [seriesGameType, setSeriesGameType] = useState('scrim');
+  const [isDragging, setIsDragging] = useState(false);
+  const [dismissedStreamerIds, setDismissedStreamerIds] = useState(new Set());
+  const [linkedMap, setLinkedMap] = useState({});
+  const [editorRevision, setEditorRevision] = useState(0);
   const fileInputRef = useRef(null);
+  const previewUrlsRef = useRef([]);
 
   const priorOpponents = useMemo(() => calculateOpponents(matches), [matches]);
+  const knownSquadPlayers = useMemo(() => {
+    const base = getKnownSquadPlayers(matches);
+    const seen = new Set(base.map(p => p.name.toLowerCase()));
+    // Also include newly created player names linked during this batch
+    Object.values(linkedMap).forEach(name => {
+      if (name && !seen.has(name.toLowerCase())) {
+        seen.add(name.toLowerCase());
+        base.push({ name, games: 0 });
+      }
+    });
+    return base;
+  }, [matches, linkedMap]);
 
-  const applySeriesDetailsToAll = (targetOpponent, targetTier, targetGameType) => {
-    const opp = (targetOpponent !== undefined ? targetOpponent : seriesOpponent).trim();
-    const tier = normalizeTier(targetTier !== undefined ? targetTier : seriesTier);
-    const gt = normalizeGameType(targetGameType !== undefined ? targetGameType : seriesGameType);
+  useEffect(() => () => {
+    previewUrlsRef.current.forEach(url => URL.revokeObjectURL(url));
+    previewUrlsRef.current = [];
+  }, []);
 
-    setQueue(prev => prev.map(q => {
-      if (!q.match) return q;
-      return {
-        ...q,
-        match: {
-          ...q.match,
-          ...(opp ? { opponent: opp } : {}),
-          ...(tier ? { tier } : {}),
-          game_type: gt
-        }
-      };
-    }));
+  const clearQueue = () => {
+    previewUrlsRef.current.forEach(url => URL.revokeObjectURL(url));
+    previewUrlsRef.current = [];
+    setQueue([]);
+    setQueueIndex(0);
+    setDismissedStreamerIds(new Set());
+    setLinkedMap({});
+  };
 
-    setSeriesTier(tier);
-    setSeriesGameType(gt);
+  const applySeriesDetailsToAll = () => {
+    const opp = seriesOpponent.trim();
+    const tier = normalizeTier(seriesTier);
+    const gt = normalizeGameType(seriesGameType);
+
+    setQueue(prev =>
+      prev.map(q => {
+        if (!q.match) return q;
+        return {
+          ...q,
+          match: {
+            ...q.match,
+            ...(opp ? { opponent: opp } : {}),
+            ...(tier ? { tier } : {}),
+            game_type: gt
+          }
+        };
+      })
+    );
+
     if (showToast) {
-      const opponentPart = opp ? `${opp} · ` : '';
+      const oppPart = opp ? `${opp} · ` : '';
       const tierPart = tier ? `${tierLabel(tier)} · ` : '';
-      showToast(`Applied ${opponentPart}${tierPart}${gameTypeLabel(gt)} to all queued matches.`);
+      showToast(`Synced ${oppPart}${tierPart}${gameTypeLabel(gt)} to queue.`);
     }
   };
 
-  const handleSelectOpponentForMatch = (selectedName, forBatch = false) => {
-    if (!selectedName) return;
-    const pastOpp = priorOpponents.find(o => o.name.toLowerCase() === selectedName.toLowerCase());
-    const pastTier = normalizeTier(pastOpp?.tier || '');
+  const parseSingleItem = async (itemIndex, file) => {
+    setQueue(prev => prev.map((q, idx) => (idx === itemIndex ? { ...q, status: 'proc', error: null } : q)));
+    try {
+      const shrunkBlob = await shrinkImage(file);
+      const response = await api.parseScreenshot(shrunkBlob);
+      const matchData = response.match;
+      if (matchData) {
+        matchData.mode = normalizeMode(matchData.mode) || matchData.mode || '';
+        matchData.tier = normalizeTier(seriesTier || matchData.tier);
+        matchData.game_type = normalizeGameType(seriesGameType);
+        if (seriesOpponent.trim()) matchData.opponent = seriesOpponent.trim();
+        // Auto-apply any streamer-mode links the user already made in this batch
+        Object.entries(linkedMap).forEach(([oldName, newName]) => {
+          const updated = replacePlayerNameInMatch(matchData, oldName, newName);
+          matchData.us = updated.us;
+        });
+      }
 
-    if (forBatch) {
-      setSeriesOpponent(selectedName);
-      setSeriesTier(pastTier);
-      return;
+      setQueue(prev => {
+        const seenInBatch = prev.some(
+          (other, idx) => idx !== itemIndex && other.match?.id && matchData?.id && other.match.id === matchData.id
+        );
+        return prev.map((q, idx) =>
+          idx === itemIndex
+            ? {
+                ...q,
+                status: 'ready',
+                match: matchData,
+                duplicate: Boolean(response.duplicate || seenInBatch),
+                inBatchDuplicate: seenInBatch
+              }
+            : q
+        );
+      });
+    } catch (err) {
+      setQueue(prev => prev.map((q, idx) => (idx === itemIndex ? { ...q, status: 'err', error: err.message } : q)));
     }
-
-    if (!cur || !cur.match) return;
-    const updated = {
-      ...cur.match,
-      opponent: selectedName,
-      tier: pastTier || cur.match.tier
-    };
-    setQueue(prev => prev.map((q, i) => i === queueIndex ? { ...q, match: updated } : q));
-    if (showToast && pastTier) {
-      showToast(`Auto-populated tier ${pastTier} for ${selectedName}`);
-    }
-  };
-
-  const updateCurrentMatch = (updates) => {
-    setQueue(prev => prev.map((q, i) => (
-      i === queueIndex ? { ...q, match: { ...q.match, ...updates } } : q
-    )));
   };
 
   const handleFiles = async (files) => {
-    const fileList = Array.from(files);
+    const fileList = Array.from(files || []).filter(f => f.type.startsWith('image/'));
     if (!fileList.length) return;
+    if (fileInputRef.current) fileInputRef.current.value = '';
+
+    previewUrlsRef.current.forEach(url => URL.revokeObjectURL(url));
+    const urls = fileList.map(f => URL.createObjectURL(f));
+    previewUrlsRef.current = urls;
 
     setLastSavedBatch([]);
-    const initialQueue = fileList.map((f, i) => ({
-      idx: i,
-      file: f,
-      name: f.name,
-      status: 'wait', // 'wait' | 'proc' | 'ready' | 'err' | 'saved'
-      match: null,
-      duplicate: false,
-      error: null
-    }));
-
-    setQueue(initialQueue);
+    setQueue(
+      fileList.map((f, i) => ({
+        idx: i,
+        file: f,
+        name: f.name,
+        previewUrl: urls[i],
+        status: 'wait',
+        match: null,
+        duplicate: false,
+        inBatchDuplicate: false,
+        error: null
+      }))
+    );
     setQueueIndex(0);
 
-    // Process queue sequentially
-    for (let i = 0; i < initialQueue.length; i++) {
-      setQueue(prev => prev.map((q, idx) => idx === i ? { ...q, status: 'proc' } : q));
-
-      try {
-        const shrunkBlob = await shrinkImage(fileList[i]);
-        const response = await api.parseScreenshot(shrunkBlob);
-        const matchData = response.match;
-        if (matchData) {
-          matchData.mode = normalizeMode(matchData.mode) || matchData.mode || '';
-          matchData.tier = normalizeTier(matchData.tier);
-          matchData.game_type = normalizeGameType(seriesGameType);
-          if (seriesOpponent) matchData.opponent = seriesOpponent;
-          if (seriesTier) matchData.tier = normalizeTier(seriesTier);
-          if (matchData.us) {
-            matchData.us = matchData.us.map(p => ({
-              ...p,
-              _originalName: p.raw_name || p.name
-            }));
-          }
-        }
-        setQueue(prev => prev.map((q, idx) => idx === i ? {
-          ...q,
-          status: 'ready',
-          match: matchData,
-          duplicate: response.duplicate
-        } : q));
-      } catch (err) {
-        setQueue(prev => prev.map((q, idx) => idx === i ? {
-          ...q,
-          status: 'err',
-          error: err.message
-        } : q));
-      }
+    for (let i = 0; i < fileList.length; i++) {
+      await parseSingleItem(i, fileList[i]);
     }
   };
 
-  const cur = queue[queueIndex];
-  const curMode = cur?.match ? normalizeMode(cur.match.mode) : '';
-  const canSaveCurrent = Boolean(cur?.match && curMode);
+  const handleDrop = (e) => {
+    e.preventDefault();
+    setIsDragging(false);
+    handleFiles(e.dataTransfer?.files);
+  };
 
-  const advanceQueue = (newlySavedMatch, updatedQueue) => {
-    let nextSavedList = lastSavedBatch;
-    if (newlySavedMatch) {
-      nextSavedList = [...lastSavedBatch, newlySavedMatch];
-      setLastSavedBatch(nextSavedList);
+  const cur = queue[queueIndex];
+
+  const activeStreamerPlayers = useMemo(() => {
+    if (!cur?.match) return [];
+    const found = findStreamerPlayers(cur.match.us);
+    return found.filter(entry => !dismissedStreamerIds.has(`${queueIndex}:${entry.name.toLowerCase()}`));
+  }, [cur, queueIndex, dismissedStreamerIds]);
+
+  const handleLinkStreamer = async (oldName, newName, options = {}) => {
+    const cleanNew = newName.trim();
+    if (!cleanNew) return;
+
+    setLinkedMap(prev => ({ ...prev, [oldName]: cleanNew }));
+    setQueue(prev =>
+      prev.map((q, idx) => {
+        if (!q.match) return q;
+        const shouldApply = options.syncQueue || idx === queueIndex;
+        if (!shouldApply) return q;
+        return { ...q, match: replacePlayerNameInMatch(q.match, oldName, cleanNew) };
+      })
+    );
+    setEditorRevision(r => r + 1);
+
+    if (options.saveAlias && onApplyAlias) {
+      await onApplyAlias(oldName, cleanNew);
     }
 
+    if (showToast) {
+      const scope = options.syncQueue ? ' across batch' : '';
+      const aliasNote = options.saveAlias ? ' · alias saved' : '';
+      showToast(`Linked ${oldName} → ${cleanNew}${scope}${aliasNote}`);
+    }
+  };
+
+  const handleDismissStreamers = () => {
+    setDismissedStreamerIds(prev => {
+      const next = new Set(prev);
+      activeStreamerPlayers.forEach(entry => next.add(`${queueIndex}:${entry.name.toLowerCase()}`));
+      return next;
+    });
+  };
+
+  const advanceQueue = (newlySavedMatch, updatedQueue) => {
+    if (newlySavedMatch) {
+      setLastSavedBatch(prev => [...prev, newlySavedMatch]);
+    }
     const currentQ = updatedQueue || queue;
     const nextIdx = currentQ.findIndex((q, i) => i > queueIndex && q.status !== 'saved');
     if (nextIdx !== -1) {
       setQueueIndex(nextIdx);
-    } else {
-      const anyUnsaved = currentQ.findIndex(q => q.status !== 'saved');
-      if (anyUnsaved !== -1) {
-        setQueueIndex(anyUnsaved);
-      } else {
-        setQueue([]);
-        setQueueIndex(0);
-        showToast('All batch matches saved.');
-      }
-    }
-  };
-
-  const handlePlayerChange = (playerIdx, field, val) => {
-    if (!cur || !cur.match) return;
-    const newUs = [...cur.match.us];
-    newUs[playerIdx] = { ...newUs[playerIdx], [field]: val };
-    const updatedMatch = { ...cur.match, us: newUs };
-    setQueue(prev => prev.map((q, i) => i === queueIndex ? { ...q, match: updatedMatch } : q));
-  };
-
-  const handleRemovePlayer = (playerIdx) => {
-    if (!cur || !cur.match) return;
-    const newUs = cur.match.us.filter((_, idx) => idx !== playerIdx);
-    const updatedMatch = { ...cur.match, us: newUs };
-    setQueue(prev => prev.map((q, i) => i === queueIndex ? { ...q, match: updatedMatch } : q));
-  };
-
-  const handleSaveCurrent = async () => {
-    if (!cur || !cur.match) return;
-    const mode = normalizeMode(cur.match.mode);
-    if (!mode) {
-      if (showToast) showToast('Pick a game mode before saving.');
       return;
     }
+    const anyUnsaved = currentQ.findIndex(q => q.status !== 'saved');
+    if (anyUnsaved !== -1) {
+      setQueueIndex(anyUnsaved);
+      return;
+    }
+    clearQueue();
+    if (showToast) showToast('All batch matches saved.');
+  };
 
-    const matchToSave = {
-      ...cur.match,
-      tier: normalizeTier(cur.match.tier),
-      mode,
-      game_type: normalizeGameType(cur.match.game_type)
-    };
-
+  const handleSaveCurrent = async (payload, renames = {}) => {
     try {
-      const renames = {};
-      cur.match.us.forEach(p => {
-        if (p._originalName && p.name !== p._originalName) {
-          renames[p._originalName] = p.name;
-        }
-      });
+      // Carry forward any batch streamer-mode alias renames made for this match
+      const mergedRenames = { ...renames };
+      const savedMatch = await api.saveMatch(payload, mergedRenames);
+      if (showToast) showToast('Match saved.');
+      if (onMatchSaved) onMatchSaved(savedMatch);
 
-      const savedMatch = await api.saveMatch(matchToSave, renames);
-      showToast('Match saved.');
-      if (onMatchSaved) onMatchSaved();
-
-      const updatedQueue = queue.map((q, i) => i === queueIndex ? { ...q, status: 'saved' } : q);
+      const updatedQueue = queue.map((q, i) => (i === queueIndex ? { ...q, status: 'saved', match: savedMatch } : q));
       setQueue(updatedQueue);
-      advanceQueue(savedMatch || matchToSave, updatedQueue);
+      advanceQueue(savedMatch, updatedQueue);
+      return savedMatch;
     } catch (err) {
       if (showToast) showToast(`Save failed: ${err.message}`);
+      return null;
+    }
+  };
+
+  const handleCopyRecap = async () => {
+    const text = formatDiscordRecap(lastSavedBatch);
+    try {
+      await navigator.clipboard.writeText(text);
+      if (showToast) showToast('Discord recap copied.');
+    } catch {
+      if (showToast) showToast('Could not access clipboard.');
     }
   };
 
   return (
-    <div className="mb-10">
-      <div className="flex items-center justify-between mb-3">
-        <h2 className="text-lg font-display text-white flex items-center gap-2 m-0">
-          <span className="w-1 h-3.5 bg-[#ffb800] inline-block"></span>
-          ADD MATCH // SCREENSHOT OCR
-        </h2>
+    <div className="mb-10 space-y-4">
+      <div className="flex items-center justify-between">
+        <span className="text-xs font-mono-num text-[#7d90a6]">
+          Step 1: Drop screenshots · Step 2: Verify side-by-side · Step 3: Share recap
+        </span>
         {onOpenAliasModal && (
           <button
             type="button"
             onClick={onOpenAliasModal}
-            className="px-2.5 py-1 bg-[#111723] hover:bg-[#161e2e] border border-[#354b6d] hover:border-[#f5b700] text-[#f5b700] text-xs font-display flex items-center gap-1.5 transition-all clip-corner-sm cursor-pointer shadow-[0_0_8px_rgba(245,183,0,0.15)]"
+            className="px-2.5 py-1 bg-[#111723] hover:bg-[#161e2e] border border-[#223046] hover:border-[#f5b700] text-[#f5b700] text-xs font-display flex items-center gap-1.5 rounded-sm cursor-pointer"
           >
             <Users size={13} />
-            <span>ROSTER & ALIASES</span>
+            ALIASES
           </button>
         )}
       </div>
 
-      {/* Completion Hero Banner when a series/batch of matches has been saved */}
+      {/* Step 3: Post-Scrim Recap */}
       {lastSavedBatch.length > 0 && queue.length === 0 && (
-        <div className="bg-[#0c111a] border-2 border-[#f5b700] p-5 mb-5 clip-corner shadow-[0_0_30px_rgba(245,183,0,0.25)] animate-fadeIn">
-          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div className="bg-[#0c111a] border-2 border-[#10b981] p-5 clip-corner shadow-xl animate-fadeIn space-y-3">
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
             <div>
-              <div className="text-white font-display font-extrabold text-base flex items-center gap-2">
+              <div className="text-white font-display font-semibold text-lg flex items-center gap-2">
                 <CheckCircle2 size={18} className="text-[#10b981]" />
                 <span>
-                  SCRIM SERIES RECORDED // {lastSavedBatch.length} {lastSavedBatch.length === 1 ? 'MAP' : 'MAPS'} SAVED
+                  {lastSavedBatch.length} {lastSavedBatch.length === 1 ? 'MAP' : 'MAPS'} SAVED —{' '}
+                  {lastSavedBatch.filter(m => m.result === 'W').length}W /{' '}
+                  {lastSavedBatch.filter(m => m.result === 'L').length}L
                 </span>
               </div>
-              <p className="text-xs font-mono-num text-[#7d90a6] m-0 mt-1">
-                Your match screenshots have been parsed and recorded. Generate your Discord/Twitter scrim graphic now.
-              </p>
-
-              {/* Map Summaries */}
-              <div className="flex flex-wrap gap-2 mt-3">
+              <div className="flex flex-wrap gap-2 mt-2">
                 {lastSavedBatch.map((sm, idx) => (
-                  <div
-                    key={idx}
-                    className="bg-[#111723] border border-[#223046] px-2.5 py-1 rounded text-[11px] font-mono-num flex items-center gap-1.5"
-                  >
+                  <div key={sm.id || idx} className="bg-[#111723] border border-[#223046] px-2.5 py-1 rounded-sm text-[11px] font-mono-num flex items-center gap-1.5">
                     <span className="text-[#f5b700] font-bold">M{idx + 1}</span>
                     <span className="text-white font-semibold">{sm.map || 'MAP'}</span>
-                    <span className="text-[#7d90a6] uppercase text-[10px]">{sm.mode || ''}</span>
-                    <span className={`font-bold ${sm.result === 'W' ? 'text-[#10b981]' : 'text-[#ff334b]'}`}>
-                      {sm.result === 'W' ? 'WIN' : 'LOSS'} ({sm.score_us || 0} - {sm.score_them || 0})
+                    <span className={sm.result === 'W' ? 'text-[#10b981] font-bold' : 'text-[#ff334b] font-bold'}>
+                      {sm.score_us}–{sm.score_them}
                     </span>
                   </div>
                 ))}
               </div>
             </div>
 
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setLastSavedBatch([])}
-                className="px-3 py-2 text-xs font-mono-num text-[#7d90a6] hover:text-white transition-colors cursor-pointer"
-              >
-                Dismiss
+            <div className="flex items-center gap-2 flex-wrap">
+              <button type="button" onClick={handleCopyRecap} className={`px-3 py-2 ${THEME_CLASSES.btnGhost} text-xs rounded-sm flex items-center gap-1.5 cursor-pointer`}>
+                <Copy size={13} />
+                COPY RECAP
               </button>
-              <button
-                type="button"
-                onClick={() => onOpenScrimModal && onOpenScrimModal(lastSavedBatch)}
-                className="px-5 py-2.5 bg-[#f5b700] hover:bg-[#ffd700] text-[#0a0d14] font-display font-extrabold text-xs tracking-wider clip-corner-sm flex items-center gap-2 transition-all shadow-[0_0_18px_rgba(245,183,0,0.45)] cursor-pointer whitespace-nowrap"
-              >
-                <Sparkles size={15} />
-                <span>GENERATE SCRIM GRAPHIC CARD</span>
+              <button type="button" onClick={() => onOpenScrimModal && onOpenScrimModal(lastSavedBatch)} className={`px-4 py-2 ${THEME_CLASSES.btnPrimary} text-xs rounded-sm flex items-center gap-1.5 cursor-pointer`}>
+                <Sparkles size={14} />
+                SCRIM CARD
+              </button>
+              {onGoToMatches && (
+                <button type="button" onClick={onGoToMatches} className={`px-3 py-2 ${THEME_CLASSES.btnSecondary} text-xs rounded-sm cursor-pointer`}>
+                  VIEW MATCHES
+                </button>
+              )}
+              <button type="button" onClick={() => setLastSavedBatch([])} className="text-xs font-mono-num text-[#7d90a6] hover:text-white px-2 cursor-pointer">
+                Dismiss
               </button>
             </div>
           </div>
         </div>
       )}
 
-      {/* File Dropzone */}
-      <div className="bg-[#111723] border-2 border-dashed border-[#354b6d] hover:border-[#f5b700] transition-colors p-6 text-center clip-corner-sm mb-4">
+      {/* Step 1: Drag-and-drop Zone */}
+      <div
+        onDragOver={e => { e.preventDefault(); setIsDragging(true); }}
+        onDragLeave={() => setIsDragging(false)}
+        onDrop={handleDrop}
+        className={`bg-[#111723] border-2 border-dashed transition-colors p-6 text-center rounded-sm ${
+          isDragging ? 'border-[#f5b700] bg-[#f5b700]/10' : 'border-[#354b6d] hover:border-[#f5b700]'
+        }`}
+      >
         <input
           type="file"
           ref={fileInputRef}
@@ -315,164 +378,140 @@ export default function BatchUploadModal({ matches = [], onMatchSaved, showToast
           onChange={e => handleFiles(e.target.files)}
           className="hidden"
         />
-        <UploadCloud size={36} className="mx-auto text-[#f5b700] mb-2 drop-shadow-[0_0_8px_rgba(245,183,0,0.4)]" />
-        <p className="font-display text-lg text-white font-bold mb-1">SELECT SCREENSHOT(S)</p>
+        <UploadCloud size={34} className="mx-auto text-[#f5b700] mb-2" />
+        <p className="font-display text-lg text-white font-bold mb-1 m-0">
+          {isDragging ? 'DROP SCREENSHOTS NOW' : 'DRAG & DROP SCOREBOARDS'}
+        </p>
         <p className="text-xs text-[#7d90a6] font-mono-num mb-3">
-          Upload one or multiple end-game Match Details scoreboard images
+          Select one or multiple end-game Match Details images
         </p>
         <button
           type="button"
-          onClick={() => fileInputRef.current && fileInputRef.current.click()}
-          className="px-5 py-2 bg-[#f5b700] hover:bg-[#ffd700] text-[#0a0d14] font-display font-extrabold text-sm clip-corner-sm transition-all cursor-pointer shadow-[0_0_15px_rgba(245,183,0,0.35)]"
+          onClick={() => fileInputRef.current?.click()}
+          className={`px-5 py-2 ${THEME_CLASSES.btnPrimary} text-sm rounded-sm cursor-pointer`}
         >
           CHOOSE FILES
         </button>
       </div>
 
-      {/* Batch Navigation Chips */}
-      {queue.length > 1 && (
-        <div className="bg-[#111723] border border-[#223046] p-3 mb-4 clip-corner-sm">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs font-mono-num text-[#7d90a6] mb-2">
+      {/* Queue Bar & Series Defaults */}
+      {queue.length > 0 && (
+        <div className="bg-[#111723] border border-[#223046] p-3 rounded-sm space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-mono-num">
             <div className="flex items-center gap-2">
-              <span className="text-[#f5b700] font-display font-bold text-sm">
-                BATCH REVIEW ({queue.filter(q => q.status === 'saved').length}/{queue.length} SAVED)
+              <span className="text-[#f5b700] font-display font-medium text-sm">
+                QUEUE ({queue.filter(q => q.status === 'saved').length}/{queue.length} SAVED)
               </span>
-              <span>MATCH {queueIndex + 1} OF {queue.length}</span>
+              <span className="text-[#7d90a6]">#{queueIndex + 1} active</span>
             </div>
-            {onOpenScrimModal && queue.some(q => q.match) && (
-              <button
-                type="button"
-                onClick={() => {
-                  const matchesToShare = queue.map(q => q.match).filter(Boolean);
-                  if (matchesToShare.length > 0) onOpenScrimModal(matchesToShare);
-                }}
-                className={`px-2.5 py-1 ${THEME_CLASSES.badgeGold} hover:bg-[#f5b700]/25 text-xs font-display flex items-center gap-1 transition-all clip-corner-sm cursor-pointer`}
-              >
-                <Sparkles size={12} />
-                <span>GENERATE SCRIM CARD ({queue.filter(q => q.match).length})</span>
-              </button>
-            )}
-          </div>
-          <div className="flex gap-1.5 overflow-x-auto pb-1">
-            {queue.map((q, idx) => {
-              const isActive = idx === queueIndex;
-              return (
-                <button
-                  key={idx}
-                  onClick={() => setQueueIndex(idx)}
-                  className={`px-2.5 py-1 text-xs font-mono-num border whitespace-nowrap transition-all flex items-center gap-1 ${
-                    isActive
-                      ? 'border-[#ffb800] text-white bg-[#ffb800]/15'
-                      : q.status === 'saved'
-                      ? 'border-[#22c55e] text-[#22c55e] bg-[#22c55e]/10'
-                      : q.status === 'err'
-                      ? 'border-[#ff334b] text-[#ff334b]'
-                      : 'border-[#223046] text-[#7d90a6] bg-[#080c14]'
-                  }`}
-                >
-                  <span>#{idx + 1}</span>
-                  {q.status === 'saved' && <CheckCircle2 size={11} />}
-                  {q.status === 'err' && <XCircle size={11} />}
-                  {q.status === 'ready' && q.duplicate && <AlertTriangle size={11} className="text-[#ffb800]" />}
-                </button>
-              );
-            })}
+            <button type="button" onClick={clearQueue} className="text-[11px] text-[#ff334b] hover:underline cursor-pointer">
+              Cancel all
+            </button>
           </div>
 
-          {/* Series defaults bar when reviewing multi-match batches */}
-          <div className="mt-2.5 pt-2.5 border-t border-[#223046]/70 flex flex-col md:flex-row md:items-center justify-between gap-2 text-xs font-mono-num">
-            <div className="flex items-center gap-2">
+          <div className="flex gap-1.5 overflow-x-auto pb-1">
+            {queue.map((q, idx) => (
+              <button
+                key={idx}
+                type="button"
+                onClick={() => setQueueIndex(idx)}
+                className={`px-2.5 py-1 text-xs font-mono-num border whitespace-nowrap flex items-center gap-1 rounded-xs cursor-pointer ${
+                  idx === queueIndex
+                    ? 'border-[#f5b700] text-white bg-[#f5b700]/15'
+                    : q.status === 'saved'
+                    ? 'border-[#10b981] text-[#10b981] bg-[#10b981]/10'
+                    : q.status === 'err'
+                    ? 'border-[#ff334b] text-[#ff334b]'
+                    : 'border-[#223046] text-[#7d90a6] bg-[#080c14]'
+                }`}
+              >
+                <span>#{idx + 1}</span>
+                {q.status === 'saved' && <CheckCircle2 size={11} />}
+                {q.status === 'err' && <XCircle size={11} />}
+                {q.status === 'ready' && q.duplicate && <AlertTriangle size={11} className="text-[#f5b700]" />}
+              </button>
+            ))}
+          </div>
+
+          {queue.length > 1 && (
+            <div className="pt-2.5 border-t border-[#223046]/70 flex flex-wrap items-center gap-2 text-xs font-mono-num">
               <Layers size={13} className="text-[#f5b700]" />
-              <div>
-                <span className="font-display font-bold text-xs text-[#f5b700] tracking-wider block">
-                  SERIES INTEL
-                </span>
-                <span className="text-[10px] text-[#5a6b82]">
-                  Set the batch defaults, then press Sync.
-                </span>
-              </div>
-            </div>
-            <div className="flex items-center gap-2 flex-wrap">
+              <span className="font-display font-medium text-[#f5b700]">SERIES DEFAULTS:</span>
               <select
                 value={priorOpponents.some(o => o.name.toLowerCase() === seriesOpponent.toLowerCase()) ? seriesOpponent : ''}
-                onChange={e => handleSelectOpponentForMatch(e.target.value, true)}
-                aria-label="Past opponent"
-                className="bg-[#080c14] border border-[#354b6d] text-white px-2 py-1 text-xs rounded-xs min-w-0"
+                onChange={e => {
+                  const val = e.target.value;
+                  if (!val) return;
+                  setSeriesOpponent(val);
+                  const found = priorOpponents.find(o => o.name.toLowerCase() === val.toLowerCase());
+                  if (found?.tier) setSeriesTier(normalizeTier(found.tier));
+                }}
+                className="bg-[#080c14] border border-[#354b6d] text-white px-2 py-1 text-xs rounded-xs"
               >
-                <option value="">-- Past Team ({priorOpponents.length}) --</option>
-                {priorOpponents.map(opp => (
-                  <option key={opp.name} value={opp.name}>
-                    {opp.name} {opp.tier ? `[${opp.tier}]` : ''} ({opp.played}M)
-                  </option>
+                <option value="">Past opponent...</option>
+                {priorOpponents.map(o => (
+                  <option key={o.name} value={o.name}>{o.name}{o.tier ? ` [${o.tier}]` : ''}</option>
                 ))}
               </select>
               <input
                 type="text"
                 value={seriesOpponent}
-                onChange={e => {
-                  const val = e.target.value;
-                  setSeriesOpponent(val);
-                  const found = priorOpponents.find(o => o.name.toLowerCase() === val.toLowerCase());
-                  if (found) setSeriesTier(normalizeTier(found.tier));
-                }}
+                onChange={e => setSeriesOpponent(e.target.value)}
                 placeholder="Or custom opponent"
-                aria-label="Custom opponent"
-                className="bg-[#080c14] border border-[#354b6d] text-white px-2 py-1 text-xs rounded-xs w-36 min-w-0"
+                className="bg-[#080c14] border border-[#354b6d] text-white px-2 py-1 text-xs rounded-xs w-36"
               />
               <TierSelect value={seriesTier} onChange={setSeriesTier} />
               <select
                 value={normalizeGameType(seriesGameType)}
                 onChange={e => setSeriesGameType(e.target.value)}
-                aria-label="Match category"
                 className="bg-[#080c14] border border-[#354b6d] text-white px-2 py-1 text-xs rounded-xs"
               >
-                {GAME_TYPES.map(type => (
-                  <option key={type.value} value={type.value}>{type.label}</option>
-                ))}
+                {GAME_TYPES.map(t => <option key={t.value} value={t.value}>{t.label}</option>)}
               </select>
               <button
                 type="button"
-                onClick={() => applySeriesDetailsToAll()}
-                className="px-2.5 py-1 bg-[#f5b700] hover:bg-[#ffd700] text-[#0a0d14] font-display font-extrabold text-[11px] clip-corner-sm cursor-pointer shadow-[0_0_8px_rgba(245,183,0,0.25)] flex items-center gap-1"
-                title="Apply series opponent, tier, and category to all queued matches"
+                onClick={applySeriesDetailsToAll}
+                className={`px-2.5 py-1 ${THEME_CLASSES.btnPrimary} text-[11px] rounded-xs cursor-pointer`}
               >
-                <CheckCircle2 size={11} />
-                <span>SYNC ALL ({queue.length})</span>
+                SYNC ALL
               </button>
             </div>
-          </div>
+          )}
         </div>
       )}
 
-      {/* Current Queue Review Item */}
+      {/* Step 2: Active Item Review (Split View with Screenshot Preview) */}
       {cur && (
-        <div className="bg-[#111723] border border-[#223046] p-4 clip-corner shadow-xl">
+        <div className="bg-[#0c111a] border border-[#223046] p-4 rounded-sm shadow-xl">
+          {cur.status === 'wait' && (
+            <p className="text-center py-8 text-xs font-mono-num text-[#7d90a6]">Waiting in queue...</p>
+          )}
+
           {cur.status === 'proc' && (
             <div className="text-center py-8">
-              <span className="inline-block w-4 h-4 rounded-full border-2 border-[#f5b700] border-t-transparent animate-spin mb-2"></span>
-              <p className="font-display text-lg text-[#f5b700] animate-pulse">
-                ANALYZING SCREENSHOT #{queueIndex + 1}...
-              </p>
+              <span className="inline-block w-5 h-5 rounded-full border-2 border-[#f5b700] border-t-transparent animate-spin mb-2" />
+              <p className="font-display text-lg text-[#f5b700]">ANALYZING #{queueIndex + 1}...</p>
             </div>
           )}
 
           {cur.status === 'err' && (
-            <div className="text-center py-6">
-              <p className="text-sm font-bold text-[#ff334b] mb-4">FAILED: {cur.error}</p>
+            <div className="text-center py-6 space-y-3">
+              <p className="text-sm font-bold text-[#ff334b] m-0">FAILED: {cur.error}</p>
               <div className="flex justify-center gap-2">
                 <button
                   type="button"
-                  onClick={advanceQueue}
-                  className="px-4 py-1.5 bg-transparent border border-[#354b6d] text-white font-display text-sm hover:border-white"
+                  onClick={() => parseSingleItem(queueIndex, cur.file)}
+                  className={`px-4 py-1.5 ${THEME_CLASSES.btnPrimary} text-xs rounded-sm inline-flex items-center gap-1 cursor-pointer`}
                 >
-                  SKIP
+                  <RotateCcw size={13} />
+                  RETRY
                 </button>
                 <button
                   type="button"
-                  onClick={() => setQueue([])}
-                  className="px-4 py-1.5 border border-[#ff334b] text-[#ff334b] font-display text-sm"
+                  onClick={() => advanceQueue(null)}
+                  className={`px-4 py-1.5 ${THEME_CLASSES.btnGhost} text-xs rounded-sm cursor-pointer`}
                 >
-                  CANCEL ALL
+                  SKIP
                 </button>
               </div>
             </div>
@@ -480,268 +519,76 @@ export default function BatchUploadModal({ matches = [], onMatchSaved, showToast
 
           {cur.status === 'saved' && (
             <div className="text-center py-6">
-              <p className="font-display text-xl text-[#22c55e] font-bold mb-3">✓ SAVED SUCCESSFULLY</p>
+              <p className="font-display text-xl text-[#10b981] font-bold mb-3">SAVED</p>
               <button
                 type="button"
-                onClick={advanceQueue}
-                className="px-6 py-1.5 bg-[#f5b700] hover:bg-[#ffd700] text-[#0a0d14] font-display font-extrabold text-sm clip-corner-sm cursor-pointer shadow-[0_0_12px_rgba(245,183,0,0.3)]"
+                onClick={() => advanceQueue(null)}
+                className={`px-6 py-1.5 ${THEME_CLASSES.btnPrimary} text-sm rounded-sm inline-flex items-center gap-1 cursor-pointer`}
               >
-                NEXT MATCH <ArrowRight size={13} className="inline ml-1" />
+                NEXT <ArrowRight size={14} />
               </button>
             </div>
           )}
 
           {cur.status === 'ready' && cur.match && (
-            <div className="space-y-4">
-              {/* Duplicate alert */}
+            <div className="space-y-3">
               {cur.duplicate && (
-                <div className="bg-[#ffb800]/15 border border-[#ffb800] text-[#ffb800] p-2 text-xs font-mono-num flex items-center gap-2 rounded">
+                <div className="bg-[#f5b700]/15 border border-[#f5b700] text-[#ffd700] p-2.5 text-xs font-mono-num flex items-center gap-2 rounded-sm">
                   <AlertTriangle size={15} />
-                  <span>DUPLICATE DETECTED: This match already exists in the database.</span>
+                  <span>
+                    {cur.inBatchDuplicate
+                      ? 'DUPLICATE IN THIS BATCH: Another queued screenshot has the same match ID.'
+                      : 'DUPLICATE DETECTED: This match already exists in the database.'}
+                  </span>
                 </div>
               )}
 
-              {/* Score and Result Header */}
-              <div className="bg-[#161e2e] border border-[#223046] p-3 clip-corner-sm flex items-center justify-between flex-wrap gap-3">
-                <div className="flex items-center gap-2">
-                  <select
-                    value={cur.match.result}
-                    onChange={e => {
-                      const updated = { ...cur.match, result: e.target.value };
-                      setQueue(prev => prev.map((q, i) => i === queueIndex ? { ...q, match: updated } : q));
-                    }}
-                    className="bg-[#080c14] border border-[#354b6d] text-white font-display text-lg px-2.5 py-1 font-bold"
-                  >
-                    <option value="W">VICTORY</option>
-                    <option value="L">DEFEAT</option>
-                  </select>
-                  <input
-                    type="number"
-                    value={cur.match.score_us}
-                    onChange={e => {
-                      const updated = { ...cur.match, score_us: parseInt(e.target.value) || 0 };
-                      setQueue(prev => prev.map((q, i) => i === queueIndex ? { ...q, match: updated } : q));
-                    }}
-                    className="w-16 bg-[#080c14] border border-[#354b6d] text-white font-mono-num text-center text-xl font-bold py-1"
-                  />
-                  <span className="text-[#7d90a6] font-bold">-</span>
-                  <input
-                    type="number"
-                    value={cur.match.score_them}
-                    onChange={e => {
-                      const updated = { ...cur.match, score_them: parseInt(e.target.value) || 0 };
-                      setQueue(prev => prev.map((q, i) => i === queueIndex ? { ...q, match: updated } : q));
-                    }}
-                    className="w-16 bg-[#080c14] border border-[#354b6d] text-white font-mono-num text-center text-xl font-bold py-1"
+              {activeStreamerPlayers.length > 0 && (
+                <StreamerLinkBanner
+                  streamerPlayers={activeStreamerPlayers}
+                  knownPlayers={knownSquadPlayers}
+                  onLink={handleLinkStreamer}
+                  onDismiss={handleDismissStreamers}
+                  queueCount={queue.length}
+                />
+              )}
+
+              <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
+                {/* Left: Screenshot Preview */}
+                <div className="xl:col-span-5 bg-[#080c14] border border-[#223046] p-2 rounded-sm xl:sticky xl:top-4">
+                  <div className="text-[10px] font-mono-num text-[#7d90a6] mb-1.5 truncate">
+                    {cur.name}
+                  </div>
+                  <img
+                    src={cur.previewUrl}
+                    alt={`Uploaded scoreboard ${queueIndex + 1}`}
+                    className="w-full h-auto rounded-xs border border-[#223046]/60 object-contain max-h-[65vh]"
                   />
                 </div>
 
-                <div className="text-xs font-mono-num text-[#7d90a6]">
-                  <span>{cur.match.map} - {normalizeMode(cur.match.mode) || cur.match.mode || 'MODE MISSING'}</span>
-                  <span className="ml-2 text-white">[{cur.match.played_at_raw}]</span>
+                {/* Right: Shared Full MatchEditor */}
+                <div className="xl:col-span-7">
+                  <MatchEditor
+                    key={`${queueIndex}-${editorRevision}-${cur.match.id}-${cur.match.opponent}-${cur.match.tier}-${cur.match.game_type}`}
+                    match={cur.match}
+                    onSave={handleSaveCurrent}
+                    priorOpponents={priorOpponents}
+                    onApplyAlias={onApplyAlias}
+                    showToast={showToast}
+                    title={`VERIFY SCREENSHOT #${queueIndex + 1}`}
+                    subtitle="Compare against the image on the left. Fix any OCR misread before saving."
+                    saveLabel={cur.duplicate ? 'SAVE ANYWAY' : activeStreamerPlayers.length > 0 ? 'SAVE UNLINKED' : 'SAVE MATCH'}
+                    extraActions={
+                      <button
+                        type="button"
+                        onClick={() => advanceQueue(null)}
+                        className={`px-3 py-1.5 ${THEME_CLASSES.btnGhost} text-xs rounded-sm cursor-pointer`}
+                      >
+                        SKIP
+                      </button>
+                    }
+                  />
                 </div>
-              </div>
-
-              {/* Player Roster Editor */}
-              <div>
-                <div className="text-xs font-display text-[#ffd700] tracking-wider mb-2 font-bold">
-                  SQUAD PLAYERS & STATS
-                </div>
-                <div className="space-y-2">
-                  {cur.match.us.map((p, pIdx) => (
-                    <div key={pIdx} className="bg-[#161e2e] border border-[#223046] p-2.5 clip-corner-sm">
-                      <div className="flex items-center justify-between gap-2 mb-2">
-                        <input
-                          type="text"
-                          value={p.name}
-                          onChange={e => handlePlayerChange(pIdx, 'name', e.target.value)}
-                          className="flex-1 bg-[#080c14] border border-[#354b6d] text-white text-xs font-bold px-2 py-1"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => handlePlayerChange(pIdx, 'mvp', !p.mvp)}
-                          className={`px-2 py-0.5 text-xs font-display border cursor-pointer ${
-                            p.mvp
-                              ? 'bg-[#f5b700] text-black border-[#f5b700] font-bold'
-                              : 'bg-transparent text-[#7d90a6] border-[#354b6d]'
-                          }`}
-                        >
-                          MVP
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleRemovePlayer(pIdx)}
-                          className="px-2 py-0.5 text-xs border border-[#ff334b]/40 text-[#ff334b] hover:bg-[#ff334b]/15 cursor-pointer"
-                          title="Remove Player"
-                        >
-                          <UserMinus size={13} />
-                        </button>
-                      </div>
-
-                      {/* Stat inputs */}
-                      <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5 font-mono-num text-center">
-                        <div>
-                          <span className="block text-[9px] text-[#7d90a6]">SCORE</span>
-                          <input
-                            type="number"
-                            value={p.score}
-                            onChange={e => handlePlayerChange(pIdx, 'score', parseInt(e.target.value) || 0)}
-                            className="w-full bg-[#080c14] border border-[#354b6d] text-white text-xs text-center py-0.5"
-                          />
-                        </div>
-                        <div>
-                          <span className="block text-[9px] text-[#7d90a6]">KILLS</span>
-                          <input
-                            type="number"
-                            value={p.kills}
-                            onChange={e => handlePlayerChange(pIdx, 'kills', parseInt(e.target.value) || 0)}
-                            className="w-full bg-[#080c14] border border-[#354b6d] text-white text-xs text-center py-0.5"
-                          />
-                        </div>
-                        <div>
-                          <span className="block text-[9px] text-[#7d90a6]">DEATHS</span>
-                          <input
-                            type="number"
-                            value={p.deaths}
-                            onChange={e => handlePlayerChange(pIdx, 'deaths', parseInt(e.target.value) || 0)}
-                            className="w-full bg-[#080c14] border border-[#354b6d] text-white text-xs text-center py-0.5"
-                          />
-                        </div>
-                        <div>
-                          <span className="block text-[9px] text-[#7d90a6]">ASSISTS</span>
-                          <input
-                            type="number"
-                            value={p.assists}
-                            onChange={e => handlePlayerChange(pIdx, 'assists', parseInt(e.target.value) || 0)}
-                            className="w-full bg-[#080c14] border border-[#354b6d] text-white text-xs text-center py-0.5"
-                          />
-                        </div>
-                        <div>
-                          <span className="block text-[9px] text-[#ffd700]">TIME(S)</span>
-                          <input
-                            type="number"
-                            value={p.time || 0}
-                            onChange={e => handlePlayerChange(pIdx, 'time', parseInt(e.target.value) || 0)}
-                            className="w-full bg-[#080c14] border border-[#f5b700]/50 text-[#ffd700] text-xs text-center py-0.5"
-                          />
-                        </div>
-                        <div>
-                          <span className="block text-[9px] text-[#ffffff]">IMPACT</span>
-                          <input
-                            type="number"
-                            value={p.impact}
-                            onChange={e => handlePlayerChange(pIdx, 'impact', parseInt(e.target.value) || 0)}
-                            className="w-full bg-[#080c14] border border-white/40 text-white text-xs text-center py-0.5"
-                          />
-                        </div>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              {/* Match Metadata (Opponent, Tier, Mode, Category) */}
-              <div className="bg-[#161e2e] border border-[#223046] p-3 clip-corner-sm space-y-3 text-xs font-mono-num">
-                <div>
-                  <label className="block text-[#7d90a6] mb-1">Opponent Team</label>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    <select
-                      value={priorOpponents.some(o => o.name.toLowerCase() === (cur.match.opponent || '').toLowerCase()) ? cur.match.opponent : ''}
-                      onChange={e => handleSelectOpponentForMatch(e.target.value, false)}
-                      aria-label="Past opponent"
-                      className="bg-[#080c14] border border-[#354b6d] text-white px-2.5 py-1.5 rounded-sm focus:border-[#f5b700]"
-                    >
-                      <option value="">-- Pick past opponent ({priorOpponents.length}) --</option>
-                      {priorOpponents.map(opp => (
-                        <option key={opp.name} value={opp.name}>
-                          {opp.name} {opp.tier ? `[${opp.tier}]` : ''} ({opp.played} played)
-                        </option>
-                      ))}
-                    </select>
-                    <input
-                      type="text"
-                      value={cur.match.opponent || ''}
-                      onChange={e => {
-                        const val = e.target.value;
-                        const matchOpp = priorOpponents.find(o => o.name.toLowerCase() === val.toLowerCase());
-                        updateCurrentMatch({
-                          opponent: val,
-                          tier: matchOpp?.tier ? normalizeTier(matchOpp.tier) : cur.match.tier
-                        });
-                      }}
-                      placeholder="e.g. Elevate / Tribe"
-                      aria-label="Opponent team"
-                      className="bg-[#080c14] border border-[#354b6d] text-white px-2.5 py-1.5 rounded-sm focus:border-[#f5b700]"
-                    />
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3">
-                  <div>
-                    <div className="flex justify-between items-center mb-1">
-                      <span className="text-[#7d90a6]">Opponent Tier</span>
-                      <span className="text-[#f5b700] font-bold">{tierLabel(cur.match.tier)}</span>
-                    </div>
-                    <TierPicker
-                      value={cur.match.tier}
-                      onChange={val => updateCurrentMatch({ tier: val })}
-                    />
-                  </div>
-
-                  <div>
-                    <div className="flex justify-between items-center mb-1">
-                      <span className="text-[#7d90a6]">Game Mode</span>
-                      {!curMode && (
-                        <span className="text-[#ff334b] text-[10px] font-bold">REQUIRED</span>
-                      )}
-                    </div>
-                    <ModePicker
-                      value={cur.match.mode}
-                      onChange={val => updateCurrentMatch({ mode: val })}
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-[#7d90a6] mb-1">Match Category</label>
-                    <GameTypePicker
-                      value={cur.match.game_type}
-                      onChange={val => updateCurrentMatch({ game_type: val })}
-                    />
-                  </div>
-                </div>
-              </div>
-
-              {/* Action Buttons */}
-              <div className="flex items-center gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={handleSaveCurrent}
-                  disabled={!canSaveCurrent}
-                  title={canSaveCurrent ? 'Save this match' : 'Select a game mode first'}
-                  className={`flex-1 py-2 ${
-                    !canSaveCurrent
-                      ? 'opacity-50 cursor-not-allowed bg-[#223046] text-[#7d90a6]'
-                      : `${THEME_CLASSES.btnPrimary} cursor-pointer`
-                  } text-sm clip-corner-sm`}
-                >
-                  {cur.duplicate ? 'SAVE ANYWAY' : 'SAVE MATCH'}
-                </button>
-                <button
-                  type="button"
-                  onClick={advanceQueue}
-                  className={`px-4 py-2 ${THEME_CLASSES.btnSecondary} text-sm clip-corner-sm cursor-pointer`}
-                >
-                  SKIP
-                </button>
-                {queue.length > 1 && (
-                  <button
-                    type="button"
-                    onClick={() => setQueue([])}
-                    className={`px-4 py-2 ${THEME_CLASSES.badgeLoss} hover:bg-[#ff334b]/25 font-display text-sm clip-corner-sm cursor-pointer`}
-                  >
-                    CANCEL ALL
-                  </button>
-                )}
               </div>
             </div>
           )}

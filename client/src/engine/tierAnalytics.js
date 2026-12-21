@@ -1,7 +1,8 @@
 /**
- * Opponent Tier & Team Head-to-Head Engine
+ * Opponent Tier, Head-to-Head & Enemy Scouting Engine
  */
-import { parseTier } from './playerAnalytics.js';
+import { normalizeTier } from '../config/matchOptions.js';
+import { getConfidence } from './roleEngine.js';
 
 export const TIER_DIFFICULTY = {
   'T1H': 1.62,
@@ -12,26 +13,25 @@ export const TIER_DIFFICULTY = {
   'T2L': 0.88,
   'T3H': 0.72,
   'T3M': 0.58,
-  'T3L': 0.44,
+  'T3L': 0.44
 };
 
+function splitTier(raw = '') {
+  const tier = normalizeTier(raw);
+  if (!tier) return { main: '', sub: '' };
+  return { main: tier.slice(0, 2), sub: tier.slice(2) };
+}
+
 export function getTierDifficulty(tier = '') {
-  if (!tier) return 1.00;
-  const clean = String(tier).trim().toUpperCase();
-  if (TIER_DIFFICULTY[clean]) return TIER_DIFFICULTY[clean];
-  const pt = parseTier(clean);
-  if (pt.main && pt.sub) {
-    if (TIER_DIFFICULTY[pt.main + pt.sub]) return TIER_DIFFICULTY[pt.main + pt.sub];
-  }
-  return 1.00;
+  const clean = normalizeTier(tier);
+  if (!clean) return 1.00;
+  return TIER_DIFFICULTY[clean] || 1.00;
 }
 
 /**
  * Symmetric Tier Multiplier:
- * - Good performance vs higher-tiered team (D > 1) -> boosted reward (mult = D)
- * - Bad performance vs lower-tiered team (D < 1) -> penalized equally (mult = 2 - D)
- * - Good performance vs lower-tiered team (D < 1) -> tempered reward (mult = D)
- * - Bad performance vs higher-tiered team (D > 1) -> softened penalty (mult = 2 - D)
+ * - Good performance vs higher tier (D > 1) -> boosted reward (D)
+ * - Poor performance vs lower tier (D < 1) -> equal penalty (2 - D)
  */
 export function getTierMultiplier(tier = '', isPositive = true) {
   const d = getTierDifficulty(tier);
@@ -39,11 +39,7 @@ export function getTierMultiplier(tier = '', isPositive = true) {
 }
 
 /**
- * Computes mode-neutral and tier-weighted score margin for a single match:
- * - rawMarginPct: Net Score Share in range [-100%, +100%]
- * - weightedMarginPct: Tier-normalized margin %
- * - effectiveWinCredit: Scaled win weight
- * - effectiveLossPenalty: Scaled loss penalty (penalizing lower-tier defeats)
+ * Mode-neutral and tier-weighted score margin for a single match.
  */
 export function calculateMatchWeightedMargin(m = {}) {
   const scoreUs = Number(m.score_us) || 0;
@@ -75,7 +71,7 @@ export function calculateMatchWeightedMargin(m = {}) {
 }
 
 export function getTierWeight(tier = '') {
-  const pt = parseTier(tier);
+  const pt = splitTier(tier);
   if (!pt.main) return 999;
   const mainWeight = pt.main === 'T1' ? 10 : pt.main === 'T2' ? 20 : pt.main === 'T3' ? 30 : 40;
   const subWeight = pt.sub === 'H' ? 1 : pt.sub === 'M' ? 2 : pt.sub === 'L' ? 3 : 4;
@@ -86,49 +82,88 @@ export function compareTiers(tierA = '', tierB = '') {
   return getTierWeight(tierA) - getTierWeight(tierB);
 }
 
+/**
+ * Aggregate tier performance using mode-neutral Weighted Win % and Weighted Margin %.
+ * Fixes the invalid cross-mode addition of Hardpoint points and S&D/Control rounds.
+ */
 export function calculateTierPerformance(matches = []) {
+  const makeNode = (name) => ({
+    name,
+    played: 0,
+    wins: 0,
+    weightedMarginSum: 0,
+    effectiveWins: 0,
+    effectiveLosses: 0,
+    subtiers: {}
+  });
+
   const tiers = {
-    'Tier 1': { name: 'Tier 1', played: 0, wins: 0, diff: 0, subtiers: {} },
-    'Tier 2': { name: 'Tier 2', played: 0, wins: 0, diff: 0, subtiers: {} },
-    'Tier 3': { name: 'Tier 3', played: 0, wins: 0, diff: 0, subtiers: {} },
-    'Other':  { name: 'Other',  played: 0, wins: 0, diff: 0, subtiers: {} }
+    'Tier 1': makeNode('Tier 1'),
+    'Tier 2': makeNode('Tier 2'),
+    'Tier 3': makeNode('Tier 3'),
+    'Other': makeNode('Other')
   };
 
   matches.forEach(m => {
-    const pt = parseTier(m.tier);
+    const pt = splitTier(m.tier);
     const mainKey = pt.main === 'T1' ? 'Tier 1' : pt.main === 'T2' ? 'Tier 2' : pt.main === 'T3' ? 'Tier 3' : 'Other';
     const node = tiers[mainKey];
+    const intel = calculateMatchWeightedMargin(m);
+
     node.played++;
-    if (m.result === 'W') node.wins++;
-    node.diff += ((m.score_us || 0) - (m.score_them || 0));
+    if (intel.isWin) node.wins++;
+    node.weightedMarginSum += intel.weightedMarginPct;
+    node.effectiveWins += intel.effectiveWinCredit;
+    node.effectiveLosses += intel.effectiveLossPenalty;
 
     if (m.tier) {
-      const subKey = m.tier.toUpperCase();
-      node.subtiers[subKey] = node.subtiers[subKey] || { name: subKey, played: 0, wins: 0 };
-      node.subtiers[subKey].played++;
-      if (m.result === 'W') node.subtiers[subKey].wins++;
+      const subKey = normalizeTier(m.tier);
+      const subNode = node.subtiers[subKey] = node.subtiers[subKey] || makeNode(subKey);
+      subNode.played++;
+      if (intel.isWin) subNode.wins++;
+      subNode.weightedMarginSum += intel.weightedMarginPct;
+      subNode.effectiveWins += intel.effectiveWinCredit;
+      subNode.effectiveLosses += intel.effectiveLossPenalty;
     }
   });
 
-  return Object.values(tiers).filter(t => t.played > 0).map(t => ({
-    ...t,
-    losses: t.played - t.wins,
-    winRate: Math.round((t.wins / t.played) * 100),
-    avgDiff: Math.round(t.diff / t.played),
-    subtierList: Object.values(t.subtiers)
-      .sort((a, b) => compareTiers(a.name, b.name))
-      .map(s => ({
-        ...s,
-        losses: s.played - s.wins,
-        winRate: Math.round((s.wins / s.played) * 100)
-      }))
-  }));
+  const finalize = (n) => {
+    const decisions = n.effectiveWins + n.effectiveLosses;
+    const winRate = n.played > 0 ? Math.round((n.wins / n.played) * 100) : 0;
+    return {
+      name: n.name,
+      played: n.played,
+      wins: n.wins,
+      losses: n.played - n.wins,
+      winRate,
+      weightedWinRate: decisions > 0 ? Math.round((n.effectiveWins / decisions) * 100) : winRate,
+      weightedMargin: n.played > 0 ? Math.round((n.weightedMarginSum / n.played) * 10) / 10 : 0,
+      confidence: getConfidence(n.played)
+    };
+  };
+
+  return Object.values(tiers)
+    .filter(t => t.played > 0)
+    .map(t => ({
+      ...finalize(t),
+      subtierList: Object.values(t.subtiers)
+        .sort((a, b) => compareTiers(a.name, b.name))
+        .map(finalize)
+    }));
 }
 
+/**
+ * Aggregate head-to-head opponent records including recurring top enemy threat.
+ */
 export function calculateOpponents(matches = []) {
   const oppMap = {};
+  const chronological = matches.slice().sort((a, b) => {
+    const ta = new Date(a.played_at || a.added_at || 0).getTime();
+    const tb = new Date(b.played_at || b.added_at || 0).getTime();
+    return ta - tb;
+  });
 
-  matches.forEach(m => {
+  chronological.forEach(m => {
     if (!m.opponent) return;
     const cleanName = m.opponent.trim();
     if (!cleanName) return;
@@ -137,18 +172,62 @@ export function calculateOpponents(matches = []) {
       name: cleanName,
       tier: '',
       played: 0,
-      wins: 0
+      wins: 0,
+      weightedMarginSum: 0,
+      enemyPlayers: {}
     };
+    const intel = calculateMatchWeightedMargin(m);
     node.played++;
-    if (m.result === 'W') node.wins++;
-    // Keep most recent tier recorded against this opponent
-    if (m.tier) node.tier = m.tier;
+    if (intel.isWin) node.wins++;
+    node.weightedMarginSum += intel.weightedMarginPct;
+    if (m.tier) node.tier = normalizeTier(m.tier);
+
+    (m.them || []).forEach(p => {
+      const pname = (p.name || '').trim();
+      if (!pname || pname === '?') return;
+      const e = node.enemyPlayers[pname] = node.enemyPlayers[pname] || {
+        name: pname,
+        games: 0,
+        kills: 0,
+        deaths: 0,
+        impact: 0,
+        mvps: 0
+      };
+      e.games++;
+      e.kills += p.kills || 0;
+      e.deaths += p.deaths || 0;
+      e.impact += p.impact || 0;
+      if (p.mvp) e.mvps++;
+    });
   });
 
-  // Sort by tier hierarchy first (T1H -> T1M -> T1L -> T2H...), then games played
-  return Object.values(oppMap).sort((a, b) => {
-    const tierDiff = compareTiers(a.tier, b.tier);
-    if (tierDiff !== 0) return tierDiff;
-    return b.played - a.played;
-  });
+  return Object.values(oppMap)
+    .map(opp => {
+      const threats = Object.values(opp.enemyPlayers)
+        .map(e => ({
+          name: e.name,
+          games: e.games,
+          kd: (e.kills / Math.max(e.deaths, 1)).toFixed(2),
+          avgImpact: Math.round(e.impact / e.games),
+          mvps: e.mvps
+        }))
+        .sort((a, b) => b.avgImpact - a.avgImpact || b.mvps - a.mvps);
+
+      return {
+        name: opp.name,
+        tier: opp.tier,
+        played: opp.played,
+        wins: opp.wins,
+        losses: opp.played - opp.wins,
+        winRate: Math.round((opp.wins / opp.played) * 100),
+        weightedMargin: Math.round((opp.weightedMarginSum / opp.played) * 10) / 10,
+        topThreat: threats[0] || null,
+        confidence: getConfidence(opp.played)
+      };
+    })
+    .sort((a, b) => {
+      const tierDiff = compareTiers(a.tier, b.tier);
+      if (tierDiff !== 0) return tierDiff;
+      return b.played - a.played;
+    });
 }

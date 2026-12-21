@@ -1,262 +1,181 @@
 import React, { useState } from 'react';
 import MapBannerBackdrop from '../common/MapBannerBackdrop';
+import ConfidenceDots from '../common/ConfidenceDots';
 import { THEME_CLASSES } from '../../config/theme';
-import { getModeId } from '../../config/matchOptions';
-import {
-  ChevronDown,
-  ChevronUp,
-  Sparkles
-} from 'lucide-react';
+import { ChevronDown, ChevronUp, Sparkles, Users } from 'lucide-react';
 
-export default function MapCard({ mapData }) {
+export default function MapCard({ mapData, onOpenMatch }) {
   const [isExpanded, setIsExpanded] = useState(false);
   const m = mapData;
   const diffSign = m.avgDiff > 0 ? `+${m.avgDiff}` : `${m.avgDiff}`;
 
   const getRoleStyle = (role = '') => {
-    if (role === 'PRIMARY SLAYER') return THEME_CLASSES.badgeGold;
-    if (role.includes('ANCHOR') || role.includes('CONTROLLER')) return THEME_CLASSES.badgeGold;
-    if (role === 'ENTRY FRAGGER') return THEME_CLASSES.badgeLoss;
-    if (role === 'SUPPORT FLEX') return THEME_CLASSES.badgeWin;
-    return 'bg-[#c084fc]/15 text-[#c084fc] border-[#c084fc]/40';
+    if (role === 'Slayer') return THEME_CLASSES.badgeGold;
+    if (role === 'OBJ') return THEME_CLASSES.badgeWin;
+    if (role === 'Support') return THEME_CLASSES.badgeNeutral;
+    return 'bg-white/[0.06] border-white/[0.12] text-[#cbd5e1]';
   };
 
   return (
-    <div className="border border-[#223046] hover:border-[#354b6d] transition-all clip-corner relative overflow-hidden group shadow-lg bg-[#0c111a]">
-      {/* Banner Header matching user reference design */}
+    <div className="rounded-xl border border-white/[0.08] hover:border-white/20 transition-all relative overflow-hidden group shadow-lg bg-[#0b101b]">
+      {/* Simple, clean collapsed banner */}
       <div
         onClick={() => setIsExpanded(!isExpanded)}
-        className="relative min-h-[105px] sm:min-h-[120px] p-4 flex items-center justify-between cursor-pointer select-none overflow-hidden"
+        className="relative min-h-[88px] sm:min-h-[96px] p-4 flex items-center justify-between cursor-pointer select-none overflow-hidden"
       >
-        {/* Shared Map Backdrop and Left Status Accent */}
         <MapBannerBackdrop mapName={m.map} accentColor={m.statusColor} />
 
-        {/* Main Content */}
         <div className="relative z-10 w-full flex items-center justify-between gap-4">
-          
-          {/* Left Metadata & Map Name */}
-          <div>
-            {/* Tag Row */}
-            <div className="flex items-center gap-2 text-xs font-mono-num mb-1 flex-wrap">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2 text-[10px] font-mono-num mb-1">
               <span
-                className="font-bold tracking-wider px-1.5 py-0.2 rounded-xs text-[11px]"
+                className="font-bold tracking-wider px-2 py-0.5 rounded-full"
                 style={{
-                  backgroundColor: `${m.statusColor}22`,
-                  color: m.statusColor,
-                  border: `1px solid ${m.statusColor}55`
+                  backgroundColor: `${m.statusColor}26`,
+                  color: m.statusColor
                 }}
               >
                 {m.status}
               </span>
-              <span className="text-[#a0aec0] uppercase tracking-wider font-semibold">
-                {m.mode}
+              <span className="text-[#cbd5e1] font-semibold">
+                {m.wins}W–{m.losses}L
               </span>
-              <span className="text-[#64748b]">
-                {m.wins}W - {m.losses}L ({m.winRate}% RAW • {m.weightedWinRate}% TIER-WT)
-              </span>
-
-              {/* Tier breakdown chips */}
-              {Object.entries(m.tierBreakdown || {}).map(([tName, tData]) => (
-                <span
-                  key={tName}
-                  className="px-1.5 py-0.2 rounded-xs bg-[#111723] border border-[#223046] text-[10px] text-[#7d90a6]"
-                >
-                  <span className="text-[#f5b700] font-bold">{tName}:</span> {tData.wins}W-{tData.losses}L
-                </span>
-              ))}
+              <ConfidenceDots confidence={m.confidence} games={m.played} />
             </div>
 
-            {/* Map Title */}
-            <h3 className="text-2xl sm:text-4xl font-display font-extrabold text-white tracking-wider m-0 leading-none drop-shadow-[0_2px_10px_rgba(0,0,0,0.9)]">
-              {m.map.toUpperCase()}
+            <h3 className="text-2xl sm:text-3xl font-display font-semibold text-white tracking-wider m-0 leading-none drop-shadow-[0_2px_8px_rgba(0,0,0,0.9)]">
+              {m.map}
             </h3>
-
-            {/* Optimal 5 Roster Quick Preview */}
-            {m.optimalSquad.length > 0 && (
-              <div className="mt-2 hidden sm:flex items-center gap-1.5 text-[11px] font-mono-num text-[#7d90a6]">
-                <span className="text-[#f5b700] font-bold">BEST SQUAD:</span>
-                <span className="text-white">
-                  {m.optimalSquad.map(p => p.name).join(' • ')}
-                </span>
-              </div>
-            )}
           </div>
 
-          {/* Right: Weighted Margin & Expand Arrow */}
-          <div className="flex items-center gap-4 sm:gap-6">
-            
-            <div className="text-right">
-              <div className="flex items-center justify-end gap-1 mb-0.5">
-                <span className="text-[10px] font-mono-num text-[#7d90a6] uppercase tracking-wider block">
-                  WEIGHTED MARGIN
-                </span>
-                <span className="text-[9px] font-mono-num px-1 py-0.2 rounded-xs bg-[#111723] border border-[#223046] text-[#f5b700]">
-                  TIER-NORM
+          <div className="flex items-center gap-4 shrink-0">
+            {/* Compact win-rate visual bar */}
+            <div className="hidden sm:block w-28 space-y-1">
+              <div className="flex justify-between text-[10px] font-mono-num text-[#cbd5e1]">
+                <span>Margin</span>
+                <span className={m.weightedMargin >= 0 ? 'text-[#10b981] font-bold' : 'text-[#ff334b] font-bold'}>
+                  {m.weightedMargin >= 0 ? `+${m.weightedMargin}%` : `${m.weightedMargin}%`}
                 </span>
               </div>
-              <span
-                className={`font-display text-2xl sm:text-4xl font-extrabold tracking-tight ${
-                  (m.weightedMargin ?? m.avgDiff) >= 0 ? 'text-[#10b981]' : 'text-[#ff334b]'
-                }`}
-              >
-                {m.weightedMargin !== undefined
-                  ? (m.weightedMargin >= 0 ? `+${m.weightedMargin}%` : `${m.weightedMargin}%`)
-                  : diffSign}
-              </span>
-              <span className="text-[10px] font-mono-num text-[#7d90a6] block">
-                {diffSign} pts ({m.avgScoreUs} vs {m.avgScoreThem})
-              </span>
+              <div className="h-1.5 bg-white/15 rounded-full overflow-hidden">
+                <div
+                  className="h-full rounded-full"
+                  style={{ width: `${m.shrunkWinRate}%`, backgroundColor: m.statusColor }}
+                />
+              </div>
             </div>
 
-            {/* Chevron */}
-            <div className="text-[#7d90a6] group-hover:text-white transition-colors">
-              {isExpanded ? <ChevronUp size={20} /> : <ChevronDown size={20} />}
+            <div className="text-right leading-none">
+              <span className="font-display text-3xl font-semibold text-white block">
+                {m.shrunkWinRate}%
+              </span>
+              <span className="text-[10px] font-mono-num text-[#cbd5e1]">wt win</span>
             </div>
 
+            <div className="text-[#94a3b8] group-hover:text-white transition-colors">
+              {isExpanded ? <ChevronUp size={18} /> : <ChevronDown size={18} />}
+            </div>
           </div>
-
         </div>
       </div>
 
-      {/* Expanded Map Intel: Optimal Squad & Depth Chart */}
+      {/* Deeper Analysis (shown only when expanded) */}
       {isExpanded && (
-        <div className="p-4 sm:p-5 border-t border-[#223046] bg-[#0c111a]/98 backdrop-blur-md space-y-6 animate-fadeIn">
-          
-          {/* SECTION 1: OPTIMAL STARTING 5 LINEUP */}
-          <div>
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 mb-3">
-              <div className="flex items-center gap-2">
-                <Sparkles size={16} className="text-[#ffb800]" />
-                <h4 className="font-display font-extrabold text-sm sm:text-base text-white tracking-wider m-0">
-                  RECOMMENDED STARTING 5 // OPTIMAL SQUAD
-                </h4>
-              </div>
-              <span className="text-[11px] font-mono-num text-[#7d90a6]">
-                Ranked by mode-specific Map Performance Index (MPI) and historical synergy
-              </span>
+        <div className="p-4 sm:p-5 border-t border-white/[0.08] bg-[#0a0f19] space-y-5 animate-fadeIn">
+          {/* Tier Breakdown + Raw Context */}
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-mono-num">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {Object.entries(m.tierBreakdown || {}).map(([tName, tData]) => (
+                <span key={tName} className="px-2 py-0.5 rounded-full bg-white/[0.05] text-[#cbd5e1] text-[11px]">
+                  <span className="text-[#f5b700] font-bold">{tName}:</span> {tData.wins}W–{tData.losses}L
+                </span>
+              ))}
             </div>
-
-            {m.optimalSquad.length === 0 ? (
-              <p className="text-xs font-mono-num text-[#7d90a6]">No player data recorded on this map yet.</p>
-            ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-5 gap-3">
-                {m.optimalSquad.map((player, idx) => (
-                  <div
-                    key={player.name}
-                    className="bg-[#111723] border border-[#223046] p-3.5 clip-corner-sm flex flex-col justify-between hover:border-[#f5b700]/70 transition-all group shadow-md"
-                  >
-                    <div>
-                      {/* Slot # & Diverse Role Badge */}
-                      <div className="flex items-center justify-between text-[10px] font-mono-num mb-1.5">
-                        <span className="text-[#f5b700] font-bold">#{idx + 1} SQUAD</span>
-                        <span className={`px-1.5 py-0.5 rounded-xs border text-[9px] uppercase font-bold tracking-wider ${getRoleStyle(player.role)}`}>
-                          {player.role}
-                        </span>
-                      </div>
-
-                      {/* Player Name */}
-                      <div className="font-display font-extrabold text-white text-lg tracking-wide truncate group-hover:text-[#ffd700] transition-colors">
-                        {player.name}
-                      </div>
-
-                      {/* Selection Rationale */}
-                      <p className="text-[10px] font-mono-num text-[#7d90a6] mt-1 mb-0 leading-tight">
-                        {player.reason}
-                      </p>
-                    </div>
-
-                    {/* Stats Strip */}
-                    <div className="mt-3 pt-2.5 border-t border-[#223046]/70 space-y-1.5 text-xs font-mono-num">
-                      <div className="flex items-center justify-between">
-                        <span className="text-[10px] text-[#7d90a6]">MAP K/D</span>
-                        <span className={`font-bold ${player.kd >= 1.2 ? 'text-[#ffd700]' : 'text-white'}`}>
-                          {player.kd.toFixed(2)}
-                        </span>
-                      </div>
-                      <div className="flex items-center justify-between">
-                        <span className="text-[10px] text-[#7d90a6]">AVG SCORE</span>
-                        <span className="font-bold text-[#ffffff]">
-                          {player.avgScore ? player.avgScore.toLocaleString() : '0'}
-                        </span>
-                      </div>
-                      {getModeId(m.mode) === 'hardpoint' && (
-                        <div className="flex items-center justify-between">
-                          <span className="text-[10px] text-[#7d90a6]">HILL TIME</span>
-                          <span className="font-bold text-[#ffd700]">
-                            {player.time}s
-                          </span>
-                        </div>
-                      )}
-                      <div className="flex items-center justify-between text-[10px] text-[#5a6b82] pt-0.5">
-                        <span>GAMES</span>
-                        <span>{player.games} {player.games === 1 ? 'match' : 'matches'}</span>
-                      </div>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
+            <span className="text-[11px] text-[#7d90a6]">
+              Raw {m.rawWinRate}% · Avg {m.avgScoreUs}–{m.avgScoreThem} ({diffSign})
+            </span>
           </div>
 
-          {/* SECTION 2: MAP PLAYER DEPTH CHART (BENCH / RESERVES) */}
-          {m.allPlayers && m.allPlayers.length > 5 && (
-            <div>
-              <div className="flex items-center justify-between mb-2">
-                <h4 className="font-display font-bold text-xs text-[#7d90a6] tracking-wider uppercase m-0">
-                  RESERVE SQUAD DEPTH ON {m.map} ({m.allPlayers.length - 5} BENCH)
-                </h4>
-                <span className="text-[10px] font-mono-num text-[#5a6b82]">
-                  Ranked below starting 5 on composite Map Performance Index (MPI)
-                </span>
+          {m.topTrio && (
+            <div className="bg-white/[0.03] border border-[#f5b700]/25 px-3.5 py-2.5 rounded-lg flex flex-wrap items-center justify-between gap-2 text-xs font-mono-num">
+              <div className="flex items-center gap-2 text-[#f5b700]">
+                <Users size={14} />
+                <span className="font-bold">Best Trio:</span>
+                <span className="text-white">{m.topTrio.players.join(' · ')}</span>
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs font-mono-num">
-                {m.allPlayers.slice(5).map((p, idx) => (
-                  <div key={p.name} className="bg-[#080c14] border border-[#223046] p-2.5 rounded clip-corner-sm flex items-center justify-between">
-                    <div>
-                      <span className="text-white font-bold block">{p.name}</span>
-                      <span className="text-[10px] text-[#7d90a6]">
-                        {p.games} {p.games === 1 ? 'match' : 'matches'} • {p.avgScore ? p.avgScore.toLocaleString() : '0'} score
-                      </span>
-                    </div>
-                    <div className="text-right">
-                      <span className="text-[#ffd700] font-bold block">{p.kd.toFixed(2)} K/D</span>
-                      <span className="text-[9px] text-[#7d90a6]">Reserve #{idx + 6}</span>
-                    </div>
-                  </div>
-                ))}
-              </div>
+              <span className="text-[#10b981] font-bold">
+                {m.topTrio.wins}W–{m.topTrio.losses}L ({m.topTrio.winRate}%)
+              </span>
             </div>
           )}
 
-          {/* SECTION 3: RECENT MATCHES ON THIS MAP */}
+          {/* Starting 5 */}
           <div>
-            <h4 className="font-display font-bold text-xs text-[#7d90a6] tracking-wider mb-2 uppercase">
-              Recent Match History on {m.map}
-            </h4>
-            <div className="space-y-1.5">
-              {m.recentMatches.map((rm, idx) => (
-                <div
-                  key={rm.id || idx}
-                  className="bg-[#111723] border border-[#223046] px-3 py-2 clip-corner-sm flex items-center justify-between text-xs font-mono-num"
-                >
-                  <div className="flex items-center gap-2">
-                    <span className={`font-bold ${rm.result === 'W' ? 'text-[#10b981]' : 'text-[#ff334b]'}`}>
-                      {rm.result === 'W' ? 'WIN' : 'LOSS'}
-                    </span>
-                    <span className="text-white font-bold">{rm.score_us} - {rm.score_them}</span>
-                    {rm.tier && (
-                      <span className="px-1.5 py-0.2 text-[10px] font-mono-num rounded-xs bg-[#f5b700]/15 text-[#f5b700] border border-[#f5b700]/30 font-semibold">
-                        {rm.tier}
+            <div className="flex items-center gap-1.5 mb-2.5">
+              <Sparkles size={14} className="text-[#f5b700]" />
+              <h4 className="font-display font-medium text-sm text-white tracking-wider m-0">
+                RECOMMENDED STARTING 5
+              </h4>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+              {m.optimalSquad.map((player, idx) => (
+                <div key={player.name} className="glass-card-subtle p-3 flex flex-col justify-between">
+                  <div>
+                    <div className="flex items-center justify-between text-[10px] font-mono-num mb-1">
+                      <span className="text-[#f5b700] font-bold">#{idx + 1}</span>
+                      <span className={`px-1.5 py-0.5 rounded-full border text-[9px] font-bold ${getRoleStyle(player.role)}`}>
+                        {player.role}
                       </span>
-                    )}
-                    {rm.opponent && <span className="text-[#7d90a6]">vs {rm.opponent}</span>}
+                    </div>
+                    <div className="font-display font-medium text-white text-xl truncate">{player.name}</div>
+                    <p className="text-[10px] font-mono-num text-[#7d90a6] mt-0.5 m-0 leading-snug">{player.reason}</p>
                   </div>
-                  <span className="text-[11px] text-[#7d90a6]">{rm.played_at_raw || ''}</span>
+                  <div className="mt-2 pt-2 border-t border-white/[0.06] flex justify-between text-[11px] font-mono-num">
+                    <span className="text-white font-bold">{player.kd.toFixed(2)} KD</span>
+                    <span className="text-[#f5b700]">{player.impact} imp</span>
+                  </div>
                 </div>
               ))}
             </div>
           </div>
 
+          {m.allPlayers?.length > 5 && (
+            <div className="flex flex-wrap gap-2 text-xs font-mono-num">
+              <span className="text-[#7d90a6] self-center text-[10px] uppercase">Bench:</span>
+              {m.allPlayers.slice(5).map(p => (
+                <span key={p.name} className="px-2.5 py-1 rounded-full bg-white/[0.04] text-[#cbd5e1] text-[11px]">
+                  {p.name} · {p.kd.toFixed(2)} KD ({p.games}M)
+                </span>
+              ))}
+            </div>
+          )}
+
+          {/* Latest 5 Matches */}
+          <div>
+            <h4 className="font-display font-medium text-xs text-[#7d90a6] tracking-wider mb-2 uppercase">
+              Latest {m.recentMatches.length} Matches
+            </h4>
+            <div className="space-y-1.5">
+              {m.recentMatches.map((rm, idx) => (
+                <button
+                  key={rm.id || idx}
+                  type="button"
+                  onClick={() => onOpenMatch && onOpenMatch(rm.id)}
+                  className="w-full text-left bg-white/[0.03] hover:bg-white/[0.06] px-3 py-2 rounded-lg flex items-center justify-between text-xs font-mono-num cursor-pointer transition-colors"
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className={`font-bold ${rm.result === 'W' ? 'text-[#10b981]' : 'text-[#ff334b]'}`}>
+                      {rm.result}
+                    </span>
+                    <span className="text-white font-bold">{rm.score_us}–{rm.score_them}</span>
+                    {rm.tier && <span className="text-[#f5b700] text-[10px]">{rm.tier}</span>}
+                    {rm.opponent && <span className="text-[#7d90a6] truncate">vs {rm.opponent}</span>}
+                  </div>
+                  <span className="text-[10px] text-[#5a6b82] shrink-0">{rm.played_at_raw || ''}</span>
+                </button>
+              ))}
+            </div>
+          </div>
         </div>
       )}
     </div>
