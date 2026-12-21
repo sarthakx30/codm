@@ -171,16 +171,55 @@ export function calculateOpponents(matches = []) {
     const node = oppMap[key] = oppMap[key] || {
       name: cleanName,
       tier: '',
+      tierHistory: [],
+      tierBreakdown: {},
       played: 0,
       wins: 0,
       weightedMarginSum: 0,
       enemyPlayers: {}
     };
     const intel = calculateMatchWeightedMargin(m);
+    const matchTier = normalizeTier(m.tier);
+    const matchDate = m.played_at || m.added_at || '';
+
     node.played++;
     if (intel.isWin) node.wins++;
     node.weightedMarginSum += intel.weightedMarginPct;
-    if (m.tier) node.tier = normalizeTier(m.tier);
+
+    if (matchTier) {
+      node.tier = matchTier;
+
+      // Track consecutive tier transitions chronologically
+      const lastEntry = node.tierHistory[node.tierHistory.length - 1];
+      if (lastEntry && lastEntry.tier === matchTier) {
+        lastEntry.to = matchDate || lastEntry.to;
+        lastEntry.played++;
+        if (intel.isWin) lastEntry.wins++;
+        else lastEntry.losses++;
+      } else {
+        node.tierHistory.push({
+          tier: matchTier,
+          from: matchDate,
+          to: matchDate,
+          played: 1,
+          wins: intel.isWin ? 1 : 0,
+          losses: intel.isWin ? 0 : 1
+        });
+      }
+
+      // Track cumulative W-L & margin per distinct tier faced
+      const tb = node.tierBreakdown[matchTier] = node.tierBreakdown[matchTier] || {
+        tier: matchTier,
+        played: 0,
+        wins: 0,
+        losses: 0,
+        weightedMarginSum: 0
+      };
+      tb.played++;
+      if (intel.isWin) tb.wins++;
+      else tb.losses++;
+      tb.weightedMarginSum += intel.weightedMarginPct;
+    }
 
     (m.them || []).forEach(p => {
       const pname = (p.name || '').trim();
@@ -213,9 +252,37 @@ export function calculateOpponents(matches = []) {
         }))
         .sort((a, b) => b.avgImpact - a.avgImpact || b.mvps - a.mvps);
 
+      const history = opp.tierHistory;
+      const currentEntry = history.length ? history[history.length - 1] : null;
+      const prevEntry = history.length >= 2 ? history[history.length - 2] : null;
+
+      let tierChange = 'same';
+      if (currentEntry && prevEntry) {
+        const diff = getTierWeight(currentEntry.tier) - getTierWeight(prevEntry.tier);
+        if (diff < 0) tierChange = 'up';
+        else if (diff > 0) tierChange = 'down';
+      }
+
+      const distinctTiers = Object.values(opp.tierBreakdown)
+        .map(t => ({
+          ...t,
+          winRate: Math.round((t.wins / t.played) * 100),
+          weightedMargin: Math.round((t.weightedMarginSum / t.played) * 10) / 10
+        }))
+        .sort((a, b) => compareTiers(a.tier, b.tier));
+
+      const peakTier = distinctTiers.length ? distinctTiers[0].tier : opp.tier;
+      const startTier = history.length ? history[0].tier : opp.tier;
+
       return {
         name: opp.name,
         tier: opp.tier,
+        previousTier: prevEntry ? prevEntry.tier : '',
+        startTier,
+        peakTier,
+        tierChange,
+        tierHistory: history,
+        tierBreakdown: distinctTiers,
         played: opp.played,
         wins: opp.wins,
         losses: opp.played - opp.wins,

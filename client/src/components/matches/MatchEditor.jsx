@@ -4,6 +4,7 @@ import TierPicker from '../common/TierPicker';
 import ModePicker from '../common/ModePicker';
 import GameTypePicker from '../common/GameTypePicker';
 import { getModeId, normalizeTier } from '../../config/matchOptions';
+import { getTierWeight } from '../../engine/tierAnalytics';
 import { THEME_CLASSES } from '../../config/theme';
 import { isStreamerModeName } from '../../utils/streamerMode';
 import {
@@ -252,6 +253,20 @@ export default function MatchEditor({
           <div className="sm:col-span-2">
             <span className="block text-[10px] text-[#7d90a6] mb-1 uppercase tracking-wider">Opponent tier</span>
             <TierPicker value={draft.tier} onChange={value => updateField('tier', value)} />
+            {(() => {
+              const matchedOpp = draft.opponent.trim()
+                ? priorOpponents.find(o => o.name.toLowerCase() === draft.opponent.trim().toLowerCase())
+                : null;
+              const prevTier = normalizeTier(matchedOpp?.tier || '');
+              const nextTier = normalizeTier(draft.tier || '');
+              if (!prevTier || !nextTier || prevTier === nextTier) return null;
+              const up = getTierWeight(nextTier) < getTierWeight(prevTier);
+              return (
+                <p className={`text-[11px] mt-1.5 mb-0 ${up ? 'text-[#4ade80]' : 'text-[#fb7185]'}`}>
+                  {up ? '↑' : '↓'} Tier change from {prevTier} to {nextTier}. Past matches stay {prevTier}; only this match uses {nextTier}.
+                </p>
+              );
+            })()}
           </div>
 
           <label className="block">

@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [1.5.0] - 2026-12-22
 
 ### Analytics, Roles & Map Draft Engine
+- Added chronological opponent tier progression tracking (`tierHistory`, `previousTier`, `startTier`, `peakTier`, `tierChange`, and per-tier `tierBreakdown`) in `calculateOpponents()`. Past matches keep their original recorded tier snapshot.
+- Updated `OpponentList` with climb/drop tier indicators, expandable tier timeline, per-tier record split, and `View Matches` button.
+- Added inline tier-change confirmation notes in `BatchUploadModal` and `MatchEditor`.
 - Unified map veto and map pool analytics in `evaluateMapPool()` with recency weighting (45-day half-life), Bayesian shrinkage, tier proof gates, newest-5 match ordering, and 5-tier draft statuses (`AUTO-PICK`, `LEAN PICK`, `CONTESTED`, `AUTO-BAN`, `NEEDS REPS`).
 - Simplified player roles to 4 core roles (`OBJ`, `Slayer`, `Support`, `Flex`, or `Unproven` when `<3` maps) plus a separate **Mode Specialist** tag (`HP Specialist`, `S&D Specialist`, `Control Specialist`) in `roleEngine.js`.
 - Added mode-split player stats (`HP`, `S&D`, `Control`), consistency score, last-5 form delta, with/without win rate, and `N/A` handling for missing Big Game samples.

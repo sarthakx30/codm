@@ -1,6 +1,6 @@
 import React, { useState, useRef, useMemo, useEffect } from 'react';
 import { api } from '../../api/client';
-import { calculateOpponents } from '../../engine/tierAnalytics';
+import { calculateOpponents, getTierWeight } from '../../engine/tierAnalytics';
 import { formatDiscordRecap } from '../../engine/seriesGrouping';
 import {
   GAME_TYPES,
@@ -433,50 +433,67 @@ export default function BatchUploadModal({
             ))}
           </div>
 
-          {queue.length > 1 && (
-            <div className="pt-2.5 border-t border-[#223046]/70 flex flex-wrap items-center gap-2 text-xs font-mono-num">
-              <Layers size={13} className="text-[#f5b700]" />
-              <span className="font-display font-medium text-[#f5b700]">SERIES DEFAULTS:</span>
-              <select
-                value={priorOpponents.some(o => o.name.toLowerCase() === seriesOpponent.toLowerCase()) ? seriesOpponent : ''}
-                onChange={e => {
-                  const val = e.target.value;
-                  if (!val) return;
-                  setSeriesOpponent(val);
-                  const found = priorOpponents.find(o => o.name.toLowerCase() === val.toLowerCase());
-                  if (found?.tier) setSeriesTier(normalizeTier(found.tier));
-                }}
-                className="bg-[#080c14] border border-[#354b6d] text-white px-2 py-1 text-xs rounded-xs"
-              >
-                <option value="">Past opponent...</option>
-                {priorOpponents.map(o => (
-                  <option key={o.name} value={o.name}>{o.name}{o.tier ? ` [${o.tier}]` : ''}</option>
-                ))}
-              </select>
-              <input
-                type="text"
-                value={seriesOpponent}
-                onChange={e => setSeriesOpponent(e.target.value)}
-                placeholder="Or custom opponent"
-                className="bg-[#080c14] border border-[#354b6d] text-white px-2 py-1 text-xs rounded-xs w-36"
-              />
-              <TierSelect value={seriesTier} onChange={setSeriesTier} />
-              <select
-                value={normalizeGameType(seriesGameType)}
-                onChange={e => setSeriesGameType(e.target.value)}
-                className="bg-[#080c14] border border-[#354b6d] text-white px-2 py-1 text-xs rounded-xs"
-              >
-                {GAME_TYPES.map(t => <option key={t.value} value={t.value}>{t.label}</option>)}
-              </select>
-              <button
-                type="button"
-                onClick={applySeriesDetailsToAll}
-                className={`px-2.5 py-1 ${THEME_CLASSES.btnPrimary} text-[11px] rounded-xs cursor-pointer`}
-              >
-                SYNC ALL
-              </button>
+          {queue.length > 1 && (() => {
+            const matchedOpp = seriesOpponent.trim()
+              ? priorOpponents.find(o => o.name.toLowerCase() === seriesOpponent.trim().toLowerCase())
+              : null;
+            const prevTier = normalizeTier(matchedOpp?.tier || '');
+            const nextTier = normalizeTier(seriesTier || '');
+            const tierMoved = Boolean(prevTier && nextTier && prevTier !== nextTier);
+            const movedUp = tierMoved && getTierWeight(nextTier) < getTierWeight(prevTier);
+
+            return (
+            <div className="pt-2.5 border-t border-[#223046]/70 space-y-2 text-xs font-mono-num">
+              <div className="flex flex-wrap items-center gap-2">
+                <Layers size={13} className="text-[#f5b700]" />
+                <span className="font-display font-medium text-[#f5b700]">SERIES DEFAULTS:</span>
+                <select
+                  value={priorOpponents.some(o => o.name.toLowerCase() === seriesOpponent.toLowerCase()) ? seriesOpponent : ''}
+                  onChange={e => {
+                    const val = e.target.value;
+                    if (!val) return;
+                    setSeriesOpponent(val);
+                    const found = priorOpponents.find(o => o.name.toLowerCase() === val.toLowerCase());
+                    if (found?.tier) setSeriesTier(normalizeTier(found.tier));
+                  }}
+                  className="bg-[#080c14] border border-[#354b6d] text-white px-2 py-1 text-xs rounded-xs"
+                >
+                  <option value="">Past opponent...</option>
+                  {priorOpponents.map(o => (
+                    <option key={o.name} value={o.name}>{o.name}{o.tier ? ` [${o.tier}]` : ''}</option>
+                  ))}
+                </select>
+                <input
+                  type="text"
+                  value={seriesOpponent}
+                  onChange={e => setSeriesOpponent(e.target.value)}
+                  placeholder="Or custom opponent"
+                  className="bg-[#080c14] border border-[#354b6d] text-white px-2 py-1 text-xs rounded-xs w-36"
+                />
+                <TierSelect value={seriesTier} onChange={setSeriesTier} />
+                <select
+                  value={normalizeGameType(seriesGameType)}
+                  onChange={e => setSeriesGameType(e.target.value)}
+                  className="bg-[#080c14] border border-[#354b6d] text-white px-2 py-1 text-xs rounded-xs"
+                >
+                  {GAME_TYPES.map(t => <option key={t.value} value={t.value}>{t.label}</option>)}
+                </select>
+                <button
+                  type="button"
+                  onClick={applySeriesDetailsToAll}
+                  className={`px-2.5 py-1 ${THEME_CLASSES.btnPrimary} text-[11px] rounded-xs cursor-pointer`}
+                >
+                  SYNC ALL
+                </button>
+              </div>
+              {tierMoved && (
+                <p className={`text-[11px] m-0 ${movedUp ? 'text-[#4ade80]' : 'text-[#fb7185]'}`}>
+                  {movedUp ? '↑' : '↓'} {matchedOpp.name} moved {prevTier} → {nextTier}. Past matches stay {prevTier}; only new maps use {nextTier}.
+                </p>
+              )}
             </div>
-          )}
+            );
+          })()}
         </div>
       )}
 
